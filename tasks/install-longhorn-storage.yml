@@ -16,24 +16,36 @@
     dest: /usr/local/bin/longhornctl
     state: link
 
-# Runs as the admin user, with the kubeconfig from the admin user's home.
+# longhornctl starts a check pod on every node and prints the result per node
+# as YAML with the lists "error", "warn" and "info". When the check itself
+# cannot run, longhornctl exits with code 1.
 # Only errors stop the installation; warnings (for example about multipathd)
 # are shown but are often harmless.
 - name: Run the Longhorn preflight check on all nodes
-  ansible.builtin.command: /usr/local/bin/longhornctl check preflight
-  become: true
-  become_user: "{{ admin_user }}"
-  environment:
-    KUBECONFIG: "{{ admin_home }}/.kube/config"
+  ansible.builtin.command: /usr/local/bin/longhornctl --kubeconfig {{ kubeconfig_admin }} check preflight
   register: longhorn_preflight
   changed_when: false
-  failed_when: >-
-    (longhorn_preflight.stdout ~ '\n' ~ longhorn_preflight.stderr)
-    is search('(?m)^(ERRO|FATA)|level=(error|fatal)')
+
+# The result is logged as one message, in which newlines can be written as
+# the two characters \n. They are turned back into real newlines here.
+- name: Read the result of the preflight check
+  ansible.builtin.set_fact:
+    longhorn_preflight_text: >-
+      {{ (longhorn_preflight.stdout ~ '\n' ~ longhorn_preflight.stderr) | regex_replace('[\\\\]n', '\n') }}
 
 - name: Show the result of the preflight check
   ansible.builtin.debug:
-    msg: "{{ longhorn_preflight.stdout_lines + longhorn_preflight.stderr_lines }}"
+    msg: "{{ longhorn_preflight_text.splitlines() }}"
+
+- name: Stop when the preflight check found errors
+  ansible.builtin.fail:
+    msg: "The Longhorn preflight check reported errors on one or more nodes (see the 'error:' lists above)."
+  when: longhorn_preflight_text is search('(?m)^\s*error:\s*$')
+
+- name: Report warnings of the preflight check
+  ansible.builtin.debug:
+    msg: "The Longhorn preflight check reported warnings (see the 'warn:' lists above). The installation continues."
+  when: longhorn_preflight_text is search('(?m)^\s*warn:\s*$')
 
 - name: Install Longhorn
   ansible.builtin.command: >-
