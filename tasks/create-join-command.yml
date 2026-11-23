@@ -1,44 +1,14 @@
 ---
-- name: Generate Kubernetes token
-  ansible.builtin.command: 
-    cmd: kubeadm token create 
-  register: k8s_token_result
+# Create a join command for the worker nodes. The token is valid for one hour
+# and is only kept in memory (as a fact of the control-plane host), never in
+# a file. Run with -e show_secrets=true to see it in the output.
+- name: Create a join command for the worker nodes
+  ansible.builtin.command: kubeadm token create --ttl 1h --print-join-command
+  register: join_command_result
+  changed_when: true
+  no_log: "{{ not (show_secrets | default(false) | bool) }}"
 
-- name: Get Kubernetes CA public key hash
-  ansible.builtin.shell: 
-    cmd: openssl x509 -pubkey -in /etc/kubernetes/pki/ca.crt | openssl rsa -pubin -outform der | openssl dgst -sha256 -hex
-  register: k8s_hash_result
-
-- name: Extract hash value
+- name: Remember the join command for the worker play
   ansible.builtin.set_fact:
-    k8s_hash: "{{ k8s_hash_result.stdout.split(' ')[-1] }}"
-
-- name: Get node IP address
-  ansible.builtin.command: 
-    cmd: hostname -I
-  register: node_ip_result
-
-- name: Extract node IP
-  ansible.builtin.set_fact:
-    node_ip: "{{ node_ip_result.stdout.split()[0] }}"
-
-- name: Construct join command
-  ansible.builtin.set_fact:
-    join_command: "kubeadm join --token {{ k8s_token_result.stdout }} {{ node_ip }}:{{ control_plane_port }} --discovery-token-ca-cert-hash sha256:{{ k8s_hash }}"
-  run_once: true
-  delegate_to: localhost
-
-- name: Print join command for debugging
-  ansible.builtin.debug:
-    msg: "{{ join_command }}"
-
-- name: Write the join command to a file
-  ansible.builtin.copy:
-    content: "{{ join_command }}\n"
-    dest: "{{ join_command_file }}"
-    mode: '0644'
-
-- name: Print the path to the join command file
-  ansible.builtin.debug:
-    msg: "The kubeadm join command has been written to {{ join_command_file }}"
-    
+    kubeadm_join_command: "{{ join_command_result.stdout }}"
+  no_log: "{{ not (show_secrets | default(false) | bool) }}"

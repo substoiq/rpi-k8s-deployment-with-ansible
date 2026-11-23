@@ -1,13 +1,13 @@
 ---
-- name: Print join command for debugging
-  ansible.builtin.debug:
-    msg: "{{ join_command }}"
+# Join this worker node to the cluster with the command created on the
+# control-plane node. Skipped when the node has already joined.
+- name: Enable kubelet
+  ansible.builtin.systemd_service:
+    name: kubelet
+    enabled: true
 
-- name: Execute join command
-  ansible.builtin.command: 
-    cmd: "{{ join_command }}"
-  register: join_result
-
-- name: Print join command for debugging
-  ansible.builtin.debug:
-    msg: "{{ join_result }}"
+- name: Join the cluster
+  ansible.builtin.command:
+    cmd: "{{ hostvars[groups['k8s_control_plane'][0]]['kubeadm_join_command'] }}"
+    creates: /etc/kubernetes/kubelet.conf
+  no_log: "{{ not (show_secrets | default(false) | bool) }}"
