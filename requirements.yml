@@ -7,3 +7,5 @@ collections:
     version: ">=14.0.0,<15.0.0"
   - name: ansible.posix       # sysctl
     version: ">=2.2.0,<3.0.0"
+  - name: kubernetes.core     # k8s, k8s_info, k8s_drain, k8s_taint
+    version: ">=6.0.0,<7.0.0"

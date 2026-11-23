@@ -1,7 +1,15 @@
 ---
-# kube-proxy does not reload its configuration by itself.
+# kube-proxy does not reload its configuration by itself. Changing an
+# annotation of the pod template restarts its pods (like kubectl rollout restart).
 - name: Restart kube-proxy
-  ansible.builtin.command: kubectl -n kube-system rollout restart daemonset/kube-proxy
-  environment:
-    KUBECONFIG: "{{ k8s_kubeconfig_admin }}"
-  changed_when: true
+  kubernetes.core.k8s:
+    state: patched
+    kind: DaemonSet
+    namespace: kube-system
+    name: kube-proxy
+    definition:
+      spec:
+        template:
+          metadata:
+            annotations:
+              kubectl.kubernetes.io/restartedAt: "{{ now(utc=true).isoformat() }}"

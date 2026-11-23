@@ -21,4 +21,3 @@ k8s_admin_home: "/home/{{ k8s_admin_user }}"
 
 # --- Paths ------------------------------------------------------------------
 k8s_kubeconfig_admin: /etc/kubernetes/admin.conf
-k8s_addons_dir: /etc/kubernetes/addons   # generated add-on manifests

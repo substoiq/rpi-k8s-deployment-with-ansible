@@ -31,6 +31,18 @@
       node name, so make them equal (set the host name in Raspberry Pi Imager).
     quiet: true
 
+# kubernetes.core needs python3-kubernetes >= 24.2 on the control-plane node.
+# Trixie has 30.x, Bookworm only 22.6.
+- name: Check that the control-plane node runs Raspberry Pi OS 13 (Trixie) or newer
+  ansible.builtin.assert:
+    that: ansible_facts['distribution_major_version'] | int >= 13
+    fail_msg: >-
+      The control-plane node needs Raspberry Pi OS 13 (Trixie) or newer: the
+      kubernetes.core modules need python3-kubernetes 24.2 or newer, and
+      Bookworm only has 22.6. The worker nodes can still run Bookworm.
+    quiet: true
+  when: inventory_hostname in groups['k8s_control_plane']
+
 - name: Check the operating system and architecture
   ansible.builtin.assert:
     that:

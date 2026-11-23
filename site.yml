@@ -24,7 +24,7 @@
   hosts: k8s_control_plane
   become: true
   environment:
-    KUBECONFIG: "{{ k8s_kubeconfig_admin }}"
+    K8S_AUTH_KUBECONFIG: "{{ k8s_kubeconfig_admin }}"   # used by kubernetes.core
   roles:
     - control_plane
     - canal
@@ -39,7 +39,7 @@
   hosts: k8s_control_plane
   become: true
   environment:
-    KUBECONFIG: "{{ k8s_kubeconfig_admin }}"
+    K8S_AUTH_KUBECONFIG: "{{ k8s_kubeconfig_admin }}"   # used by kubernetes.core
   pre_tasks:
     - name: Wait for all nodes
       ansible.builtin.import_role:

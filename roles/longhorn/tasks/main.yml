@@ -48,40 +48,43 @@
   when: longhorn_preflight_text is search('(?m)^\s*warn:\s*$')
 
 - name: Install Longhorn
-  ansible.builtin.command: >-
-    kubectl apply -f https://raw.githubusercontent.com/longhorn/longhorn/{{ longhorn_version }}/deploy/longhorn.yaml
-  register: longhorn_apply
-  changed_when: longhorn_apply.stdout is search('created|configured')
+  kubernetes.core.k8s:
+    src: "https://raw.githubusercontent.com/longhorn/longhorn/{{ longhorn_version }}/deploy/longhorn.yaml"
+    state: present
+    server_side_apply:
+      field_manager: ansible
 
-- name: Copy the Longhorn UI service
-  ansible.builtin.copy:
-    src: longhorn-ui-svc.yaml
-    dest: "{{ k8s_addons_dir }}/longhorn-ui-svc.yaml"
-    mode: "0600"
-
-- name: Apply the Longhorn UI service
-  ansible.builtin.command: kubectl apply -f {{ k8s_addons_dir }}/longhorn-ui-svc.yaml
-  register: longhorn_ui
-  changed_when: longhorn_ui.stdout is search('created|configured')
+- name: Install the LoadBalancer service for the Longhorn UI
+  kubernetes.core.k8s:
+    definition: "{{ lookup('ansible.builtin.file', 'longhorn-ui-svc.yaml') | from_yaml }}"
+    state: present
+    server_side_apply:
+      field_manager: ansible
 
 - name: Wait for Longhorn (this can take several minutes)
-  ansible.builtin.command: kubectl -n longhorn-system rollout status {{ item }} --timeout=900s
+  kubernetes.core.k8s_info:
+    kind: "{{ item.kind }}"
+    namespace: longhorn-system
+    name: "{{ item.name }}"
+    wait: true
+    wait_timeout: 900
   loop:
-    - daemonset/longhorn-manager
-    - deployment/longhorn-driver-deployer
-    - deployment/longhorn-ui
-  changed_when: false
+    - { kind: DaemonSet, name: longhorn-manager }
+    - { kind: Deployment, name: longhorn-driver-deployer }
+    - { kind: Deployment, name: longhorn-ui }
+  loop_control:
+    label: "{{ item.kind }}/{{ item.name }}"
 
 - name: Get the address of the Longhorn UI
-  ansible.builtin.command: >-
-    kubectl -n longhorn-system get svc longhorn-loadbalancer
-    -o jsonpath={.status.loadBalancer.ingress[0].ip}
-  register: longhorn_ui_ip
-  until: longhorn_ui_ip.stdout | length > 0
+  kubernetes.core.k8s_info:
+    kind: Service
+    namespace: longhorn-system
+    name: longhorn-loadbalancer
+  register: longhorn_ui_service
+  until: longhorn_ui_service.resources[0].status.loadBalancer.ingress | default([]) | length > 0
   retries: 12
   delay: 5
-  changed_when: false
 
 - name: Show the address of the Longhorn UI
   ansible.builtin.debug:
-    msg: "Longhorn UI: http://{{ longhorn_ui_ip.stdout }}"
+    msg: "Longhorn UI: http://{{ longhorn_ui_service.resources[0].status.loadBalancer.ingress[0].ip }}"

@@ -1,20 +1,32 @@
 ---
 # Canal = Calico network policy + Flannel networking.
 # The manifest comes from the pinned Calico release (canal_version).
+# Server-side apply: the API server tracks the fields, so large resources
+# (CRDs) are no problem and a second run changes nothing.
 - name: Install the Canal CNI
-  ansible.builtin.command: >-
-    kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/{{ canal_version }}/manifests/canal.yaml
-  register: canal_apply
-  changed_when: canal_apply.stdout is search('created|configured')
+  kubernetes.core.k8s:
+    src: "https://raw.githubusercontent.com/projectcalico/calico/{{ canal_version }}/manifests/canal.yaml"
+    state: present
+    server_side_apply:
+      field_manager: ansible
 
 - name: Wait for Canal
-  ansible.builtin.command: kubectl -n kube-system rollout status daemonset/canal --timeout=600s
-  changed_when: false
+  kubernetes.core.k8s_info:
+    kind: DaemonSet
+    namespace: kube-system
+    name: canal
+    wait: true
+    wait_timeout: 600
 
 - name: Wait until the control-plane node is Ready
-  ansible.builtin.command: kubectl wait --for=condition=Ready node/{{ ansible_facts['hostname'] }} --timeout=600s
-  changed_when: false
+  ansible.builtin.import_role:
+    name: k8s
+    tasks_from: wait_node_ready
 
 - name: Wait for CoreDNS
-  ansible.builtin.command: kubectl -n kube-system rollout status deployment/coredns --timeout=600s
-  changed_when: false
+  kubernetes.core.k8s_info:
+    kind: Deployment
+    namespace: kube-system
+    name: coredns
+    wait: true
+    wait_timeout: 600

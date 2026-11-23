@@ -1,0 +1,17 @@
+---
+# Wait until this node (inventory_hostname) is Ready. Runs on the control-plane
+# node. Retries cover the time the API server is away (control-plane reboot).
+- name: Wait until this node is Ready: {{ inventory_hostname }}
+  kubernetes.core.k8s_info:
+    kind: Node
+    name: "{{ inventory_hostname }}"
+    wait: true
+    wait_condition:
+      type: Ready
+      status: "True"
+    wait_timeout: 120
+  delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+  register: k8s_node_ready
+  until: k8s_node_ready is succeeded
+  retries: 10
+  delay: 15

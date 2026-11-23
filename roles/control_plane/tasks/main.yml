@@ -1,6 +1,14 @@
 ---
 # Create the cluster with kubeadm init and give the admin user kubectl access.
 # kubeadm init runs only once: it is skipped when admin.conf already exists.
+
+# The kubernetes.core modules run on the control-plane node and need the
+# Kubernetes Python client there (python3-kubernetes >= 24.2, Trixie has 30.x).
+- name: Install the Kubernetes Python client (for kubernetes.core)
+  ansible.builtin.apt:
+    name: python3-kubernetes
+    state: present
+
 - name: Determine the API server address
   ansible.builtin.set_fact:
     control_plane_api_server_ip: "{{ control_plane_ip or ansible_facts['default_ipv4']['address'] }}"
@@ -29,12 +37,13 @@
     creates: "{{ k8s_kubeconfig_admin }}"
 
 - name: Wait until the API server answers
-  ansible.builtin.command: kubectl get --raw=/readyz
-  register: control_plane_readyz
-  until: control_plane_readyz.rc == 0
+  kubernetes.core.k8s_info:
+    kind: Namespace
+    name: kube-system
+  register: control_plane_api
+  until: control_plane_api is succeeded
   retries: 60
   delay: 5
-  changed_when: false
 
 - name: Create the .kube directory of the admin user
   ansible.builtin.file:
@@ -55,9 +64,10 @@
     mode: "0600"
 
 - name: Allow normal workloads on the control-plane node
-  ansible.builtin.command:
-    cmd: kubectl taint nodes {{ ansible_facts['hostname'] }} node-role.kubernetes.io/control-plane-
-  register: control_plane_untaint
-  changed_when: "'untainted' in control_plane_untaint.stdout"
-  failed_when: control_plane_untaint.rc != 0 and 'not found' not in control_plane_untaint.stderr
+  kubernetes.core.k8s_taint:
+    name: "{{ ansible_facts['hostname'] }}"
+    state: absent
+    taints:
+      - key: node-role.kubernetes.io/control-plane
+        effect: NoSchedule
   when: control_plane_schedulable | bool

@@ -3,58 +3,67 @@
 # metallb_ip_range (inventory). The version comes from metallb_version.
 
 # MetalLB needs strictARP only when kube-proxy runs in IPVS mode. kubeadm uses
-# iptables mode by default, so normally these steps change nothing.
+# iptables mode by default, so normally nothing changes here.
 - name: Read the kube-proxy configuration
-  ansible.builtin.command: kubectl -n kube-system get configmap kube-proxy -o 'jsonpath={.data.config\.conf}'
-  register: metallb_kube_proxy_config
-  changed_when: false
+  kubernetes.core.k8s_info:
+    kind: ConfigMap
+    namespace: kube-system
+    name: kube-proxy
+  register: metallb_kube_proxy
+
+- name: Parse the kube-proxy configuration
+  ansible.builtin.set_fact:
+    metallb_kube_proxy_conf: "{{ metallb_kube_proxy.resources[0].data['config.conf'] | from_yaml }}"
 
 - name: Set strictARP to true in kube-proxy (IPVS mode only)
-  ansible.builtin.shell: |
-    set -o pipefail
-    kubectl get configmap kube-proxy -n kube-system -o yaml \
-      | sed -e "s/strictARP: false/strictARP: true/" \
-      | kubectl apply -f - -n kube-system
-  args:
-    executable: /bin/bash
-  register: metallb_strict_arp
-  changed_when: metallb_strict_arp.stdout is search('configured')
-  when: (metallb_kube_proxy_config.stdout | from_yaml).mode | default('') == 'ipvs'
+  kubernetes.core.k8s:
+    state: patched
+    kind: ConfigMap
+    namespace: kube-system
+    name: kube-proxy
+    definition:
+      data:
+        config.conf: "{{ metallb_kube_proxy_conf | combine({'ipvs': {'strictARP': true}}, recursive=true) | to_nice_yaml(indent=2) }}"
+  when:
+    - metallb_kube_proxy_conf.mode | default('') == 'ipvs'
+    - not (metallb_kube_proxy_conf.ipvs.strictARP | default(false) | bool)
   notify: Restart kube-proxy
 
 - name: Install MetalLB
-  ansible.builtin.command: >-
-    kubectl apply -f https://raw.githubusercontent.com/metallb/metallb/{{ metallb_version }}/config/manifests/metallb-native.yaml
-  register: metallb_apply
-  changed_when: metallb_apply.stdout is search('created|configured')
+  kubernetes.core.k8s:
+    src: "https://raw.githubusercontent.com/metallb/metallb/{{ metallb_version }}/config/manifests/metallb-native.yaml"
+    state: present
+    server_side_apply:
+      field_manager: ansible
 
 # The controller also serves the validating webhook: the address pool is
 # rejected as long as it is not ready.
 - name: Wait for the MetalLB controller
-  ansible.builtin.command: kubectl -n metallb-system wait --for=condition=Available deployment/controller --timeout=300s
-  changed_when: false
+  kubernetes.core.k8s_info:
+    kind: Deployment
+    namespace: metallb-system
+    name: controller
+    wait: true
+    wait_timeout: 300
 
 - name: Wait for the MetalLB speakers
-  ansible.builtin.command: kubectl -n metallb-system rollout status daemonset/speaker --timeout=300s
-  changed_when: false
+  kubernetes.core.k8s_info:
+    kind: DaemonSet
+    namespace: metallb-system
+    name: speaker
+    wait: true
+    wait_timeout: 300
 
-- name: Create the directory for add-on configuration
-  ansible.builtin.file:
-    path: "{{ k8s_addons_dir }}"
-    state: directory
-    mode: "0700"
-
-- name: Write the MetalLB address pool configuration
-  ansible.builtin.template:
-    src: metallb-config.yaml.j2
-    dest: "{{ k8s_addons_dir }}/metallb-config.yaml"
-    mode: "0600"
-
-# The webhook can need a few more seconds after the controller is Available.
+# The template is filled on your computer (with metallb_ip_range) and sent to
+# the cluster. The webhook can need a few more seconds after the controller
+# is ready, hence the retries.
 - name: Apply the MetalLB address pool
-  ansible.builtin.command: kubectl apply -f {{ k8s_addons_dir }}/metallb-config.yaml
-  register: metallb_config
-  until: metallb_config.rc == 0
+  kubernetes.core.k8s:
+    template: metallb-config.yaml.j2
+    state: present
+    server_side_apply:
+      field_manager: ansible
+  register: metallb_pool
+  until: metallb_pool is succeeded
   retries: 12
   delay: 10
-  changed_when: metallb_config.stdout is search('created|configured')
