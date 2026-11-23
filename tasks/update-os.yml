@@ -1,10 +1,20 @@
 ---
 # Upgrade the OS and install the packages Kubernetes and Longhorn need.
-- name: Upgrade all packages
+- name: Check whether this node already runs in a cluster
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: node_kubelet_conf
+
+# Only a new node is upgraded and rebooted here. A node that already runs in
+# the cluster is left alone: rebooting all nodes at the same time would take
+# the whole cluster down. Use update.yml for those nodes: it drains, upgrades
+# and reboots them one by one.
+- name: Upgrade all packages (new nodes only)
   ansible.builtin.apt:
     upgrade: full
     update_cache: true
     cache_valid_time: 3600
+  when: not node_kubelet_conf.stat.exists
   notify: Reboot node
 
 - name: Install the required packages

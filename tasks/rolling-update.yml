@@ -1,0 +1,54 @@
+---
+# Update one node of a running cluster (used by update.yml with serial: 1):
+# drain, upgrade, reboot, wait until Ready, uncordon. A node without package
+# updates is skipped. The Kubernetes packages are on hold and are not upgraded.
+- name: Refresh the package lists
+  ansible.builtin.apt:
+    update_cache: true
+
+- name: List the packages that can be upgraded
+  ansible.builtin.command: apt-get --simulate full-upgrade
+  register: apt_simulate
+  changed_when: false
+
+- name: Show the number of packages to upgrade
+  ansible.builtin.debug:
+    msg: "{{ apt_simulate.stdout_lines | select('match', '^Inst ') | list | length }} package(s) to upgrade"
+
+- name: Drain, upgrade, reboot and uncordon the node
+  when: apt_simulate.stdout_lines | select('match', '^Inst ') | list | length > 0
+  environment:
+    KUBECONFIG: "{{ kubeconfig_admin }}"
+  block:
+    - name: Drain the node (move its pods to the other nodes)
+      ansible.builtin.command: >-
+        kubectl drain {{ inventory_hostname }}
+        --ignore-daemonsets --delete-emptydir-data --timeout=900s
+      delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+      changed_when: true
+
+    - name: Upgrade all packages
+      ansible.builtin.apt:
+        upgrade: full
+
+    - name: Reboot the node
+      ansible.builtin.reboot:
+        msg: "Reboot initiated by Ansible (rolling update)"
+        reboot_timeout: 900
+        post_reboot_delay: 15
+
+    # When the control-plane node itself was rebooted, the API server needs
+    # some time before kubectl answers again.
+    - name: Wait until the node is Ready
+      ansible.builtin.command: kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=60s
+      delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+      register: node_ready
+      until: node_ready.rc == 0
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Uncordon the node (allow pods on it again)
+      ansible.builtin.command: kubectl uncordon {{ inventory_hostname }}
+      delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+      changed_when: true

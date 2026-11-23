@@ -2,7 +2,8 @@
 # Deploy a kubeadm Kubernetes cluster on Raspberry Pi 4 nodes:
 #   ansible-playbook -i inventory/<cluster>.yml site.yml
 # The whole run is unattended, the reboots included. Running it again is safe:
-# steps that are already done are skipped.
+# steps that are already done are skipped, and nodes that already run in the
+# cluster are not upgraded or rebooted (use update.yml for that).
 
 - name: Check the inventory and the nodes
   hosts: k8s_cluster

@@ -1,0 +1,21 @@
+---
+# Rolling OS update of a running cluster:
+#   ansible-playbook -i inventory/<cluster>.yml update.yml
+# One node at a time, the workers first and the control plane last. The run
+# stops at the first node that fails, so at most one node is out of service.
+- name: Update the worker nodes one by one
+  hosts: k8s_workers
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - name: Update the node
+      ansible.builtin.import_tasks: tasks/rolling-update.yml
+
+- name: Update the control-plane node
+  hosts: k8s_control_plane
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Update the node
+      ansible.builtin.import_tasks: tasks/rolling-update.yml
