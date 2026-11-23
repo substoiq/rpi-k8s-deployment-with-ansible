@@ -1,15 +1,20 @@
 ---
-- name: Power off RPI hosts
-  # hosts: k8s_red_cluster
-  hosts: all
+# Power off all nodes of a cluster, the workers first:
+#   ansible-playbook -i inventory/<cluster>.yml poweroff.yml
+- name: Power off the worker nodes
+  hosts: k8s_workers
   become: true
-
+  gather_facts: false
   tasks:
-    - name: Power off the Linux machine
-      ansible.builtin.command:
-        cmd: poweroff
-      become: true
-      async: 1
-      poll: 0
-      ignore_errors: true
-      changed_when: false
+    - name: Power off
+      community.general.shutdown:
+        delay: 0
+
+- name: Power off the control-plane node
+  hosts: k8s_control_plane
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Power off
+      community.general.shutdown:
+        delay: 0
