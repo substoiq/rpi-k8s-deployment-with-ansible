@@ -20,7 +20,6 @@
     dest: /etc/apt/sources.list.d/kubernetes.list
     content: "deb [signed-by={{ apt_keyrings_dir }}/kubernetes.asc] {{ k8s_repo_url }} /\n"
     mode: "0644"
-  register: k8s_repo
 
 - name: Install kubeadm, kubelet and kubectl
   ansible.builtin.apt:
@@ -29,7 +28,7 @@
       - kubeadm
       - kubectl
     state: present
-    update_cache: "{{ k8s_repo is changed }}"
+    update_cache: true   # always: the repository may have been added in an earlier, failed run
 
 - name: Hold the Kubernetes packages (upgrade them only on purpose)
   ansible.builtin.dpkg_selections:

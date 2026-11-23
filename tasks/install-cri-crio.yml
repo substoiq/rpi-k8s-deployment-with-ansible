@@ -14,14 +14,13 @@
     dest: /etc/apt/sources.list.d/cri-o.list
     content: "deb [signed-by={{ apt_keyrings_dir }}/cri-o.asc] {{ crio_repo_url }} /\n"
     mode: "0644"
-  register: crio_repo
 
 # cri-o-runc no longer exists: the cri-o package ships its own OCI runtime.
 - name: Install CRI-O
   ansible.builtin.apt:
     name: cri-o
     state: present
-    update_cache: "{{ crio_repo is changed }}"
+    update_cache: true   # always: the repository may have been added in an earlier, failed run
 
 - name: Enable and start CRI-O
   ansible.builtin.systemd_service:
