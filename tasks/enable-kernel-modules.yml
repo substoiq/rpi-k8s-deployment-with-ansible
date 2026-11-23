@@ -1,27 +1,28 @@
 ---
-- name: Ensure k8s.conf exists with required modules
+# Kernel modules and network settings that Kubernetes networking needs.
+- name: Load overlay and br_netfilter at boot
   ansible.builtin.copy:
     dest: /etc/modules-load.d/k8s.conf
     content: |
       overlay
       br_netfilter
+    mode: "0644"
 
-- name: Load overlay module
-  ansible.builtin.command: 
-    cmd: modprobe overlay
+- name: Load overlay and br_netfilter now
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - overlay
+    - br_netfilter
 
-- name: Load br_netfilter module
-  ansible.builtin.command: 
-    cmd: modprobe br_netfilter
-
-- name: Ensure kubernetes.conf exists with required sysctl settings
-  ansible.builtin.copy:
-    dest: /etc/sysctl.d/kubernetes.conf
-    content: |
-      net.bridge.bridge-nf-call-ip6tables = 1
-      net.bridge.bridge-nf-call-iptables = 1
-      net.ipv4.ip_forward = 1
-
-- name: Apply sysctl settings
-  ansible.builtin.command: 
-    cmd: sysctl --system
+- name: Set the sysctl settings for Kubernetes networking
+  ansible.posix.sysctl:
+    name: "{{ item }}"
+    value: "1"
+    sysctl_file: /etc/sysctl.d/kubernetes.conf
+    reload: true
+  loop:
+    - net.bridge.bridge-nf-call-iptables
+    - net.bridge.bridge-nf-call-ip6tables
+    - net.ipv4.ip_forward
