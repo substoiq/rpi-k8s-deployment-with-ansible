@@ -2,6 +2,24 @@
 # Join the worker nodes to the cluster. A join token is only created when at
 # least one worker still has to join; it is valid for one hour and only kept
 # in memory. Run with -e show_secrets=true to see it in the output.
+# With --limit on the workers only, the control-plane play does not run.
+# Stop with a clear message when the cluster does not exist yet.
+- name: Check that the control-plane node is initialised
+  ansible.builtin.stat:
+    path: "{{ kubeconfig_admin }}"
+  delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+  run_once: true
+  register: control_plane_admin_conf
+
+- name: Stop when the cluster does not exist yet
+  ansible.builtin.assert:
+    that: control_plane_admin_conf.stat.exists
+    fail_msg: >-
+      The control-plane node {{ groups['k8s_control_plane'][0] }} is not initialised
+      yet. Run site.yml for the whole cluster first (without --limit).
+    quiet: true
+  run_once: true
+
 - name: Check whether this worker has already joined
   ansible.builtin.stat:
     path: /etc/kubernetes/kubelet.conf
