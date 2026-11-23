@@ -1,7 +1,8 @@
 ---
 # Update one node of a running cluster (used by update.yml with serial: 1):
 # drain, upgrade, reboot, wait until Ready, uncordon. A node without package
-# updates is skipped. The Kubernetes packages are on hold and are not upgraded.
+# updates is skipped. The Kubernetes and CRI-O packages are on hold and are
+# not upgraded: use upgrade-kubernetes.yml for those.
 - name: Refresh the package lists
   ansible.builtin.apt:
     update_cache: true

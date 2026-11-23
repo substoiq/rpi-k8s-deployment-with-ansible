@@ -22,6 +22,25 @@
     quiet: true
   run_once: true
 
+# site.yml installs k8s_version. On a node that already runs another minor
+# version, the cluster must be upgraded with upgrade-kubernetes.yml instead.
+- name: Get the installed kubelet version (if any)
+  ansible.builtin.command: kubelet --version
+  register: k8s_installed_kubelet
+  changed_when: false
+  failed_when: false
+
+- name: Check that the installed Kubernetes version matches k8s_version
+  ansible.builtin.assert:
+    that: >-
+      k8s_installed_kubelet.rc != 0 or
+      k8s_installed_kubelet.stdout.split()[-1].split('.')[:2] == k8s_version.split('.')[:2]
+    fail_msg: >-
+      This node runs Kubernetes {{ k8s_installed_kubelet.stdout.split()[-1] | default('') }},
+      but k8s_version is {{ k8s_version }}. To change the version of a running
+      cluster, use upgrade-kubernetes.yml (see the README), not site.yml.
+    quiet: true
+
 - name: Check that the host name of the node matches the inventory
   ansible.builtin.assert:
     that: ansible_facts['hostname'] == inventory_hostname

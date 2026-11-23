@@ -19,6 +19,9 @@
 - name: Enable the kernel modules and sysctl settings
   ansible.builtin.import_tasks: kernel_modules.yml
 
+- name: Add the Kubernetes and CRI-O package repositories
+  ansible.builtin.import_tasks: repositories.yml
+
 - name: Install kubeadm, kubelet and kubectl
   ansible.builtin.import_tasks: kubeadm_tools.yml
 

@@ -1,26 +1,5 @@
 ---
-# kubeadm, kubelet and kubectl from the official repository pkgs.k8s.io.
-# The version comes from k8s_version (roles/k8s/defaults/main.yml).
-- name: Create the apt keyrings directory
-  ansible.builtin.file:
-    path: "{{ node_apt_keyrings_dir }}"
-    state: directory
-    mode: "0755"
-
-- name: Download the signing key of the Kubernetes repository
-  ansible.builtin.get_url:
-    url: "{{ node_kubernetes_repo_url }}Release.key"
-    dest: "{{ node_apt_keyrings_dir }}/kubernetes.asc"
-    mode: "0644"
-
-# The repository line is written as a whole file, so changing k8s_version
-# replaces the old line instead of adding a second one.
-- name: Add the Kubernetes repository
-  ansible.builtin.copy:
-    dest: /etc/apt/sources.list.d/kubernetes.list
-    content: "deb [signed-by={{ node_apt_keyrings_dir }}/kubernetes.asc] {{ node_kubernetes_repo_url }} /\n"
-    mode: "0644"
-
+# kubeadm, kubelet and kubectl, from the repository of k8s_version.
 - name: Install kubeadm, kubelet and kubectl
   ansible.builtin.apt:
     name:
@@ -28,9 +7,10 @@
       - kubeadm
       - kubectl
     state: present
-    update_cache: true   # always: the repository may have been added in an earlier, failed run
 
-- name: Hold the Kubernetes packages (upgrade them only on purpose)
+# On hold: they are only upgraded by upgrade-kubernetes.yml, never by an
+# ordinary OS upgrade (update.yml).
+- name: Hold the Kubernetes packages
   ansible.builtin.dpkg_selections:
     name: "{{ item }}"
     selection: hold
