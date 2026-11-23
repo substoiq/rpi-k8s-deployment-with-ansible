@@ -1,0 +1,8 @@
+---
+# Notified by tasks whose change only takes effect after a reboot
+# (kernel command line, swap, OS upgrade). Runs at most once per node.
+- name: Reboot node
+  ansible.builtin.reboot:
+    msg: "Reboot initiated by Ansible (Kubernetes node preparation)"
+    reboot_timeout: 900
+    post_reboot_delay: 15

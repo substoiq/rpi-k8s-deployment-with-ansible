@@ -1,0 +1,36 @@
+---
+# Stop early, with a clear message, when the inventory is not complete.
+- name: Check that there is exactly one control-plane node
+  ansible.builtin.assert:
+    that: groups['k8s_control_plane'] | default([]) | length == 1
+    fail_msg: "Put exactly one host in group k8s_control_plane (see inventory/example.yml)."
+    quiet: true
+  run_once: true
+
+- name: Check the required inventory settings
+  ansible.builtin.assert:
+    that:
+      - ansible_user | default('') | length > 0
+      - metallb_ip_range | default('') | length > 0
+    fail_msg: "Set ansible_user and metallb_ip_range in your inventory file (see inventory/example.yml)."
+    quiet: true
+
+- name: Check that the host name of the node matches the inventory
+  ansible.builtin.assert:
+    that: ansible_facts['hostname'] == inventory_hostname
+    fail_msg: >-
+      The node has host name '{{ ansible_facts['hostname'] }}', but is called
+      '{{ inventory_hostname }}' in the inventory. Kubernetes uses the host name as
+      node name, so make them equal (set the host name in Raspberry Pi Imager).
+    quiet: true
+
+- name: Check the operating system and architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == "Debian"
+      - ansible_facts['architecture'] == "aarch64"
+    fail_msg: >-
+      Raspberry Pi OS (64-bit) is required, found
+      {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}
+      on {{ ansible_facts['architecture'] }}.
+    quiet: true

@@ -1,0 +1,71 @@
+---
+# Deploy a kubeadm Kubernetes cluster on Raspberry Pi 4 nodes:
+#   ansible-playbook -i inventory/<cluster>.yml site.yml
+# The whole run is unattended, the reboots included. Running it again is safe:
+# steps that are already done are skipped.
+
+- name: Check the inventory and the nodes
+  hosts: k8s_cluster
+  become: true
+  tasks:
+    - name: Check settings
+      ansible.builtin.import_tasks: tasks/check-settings.yml
+
+- name: Prepare all nodes (OS, kubeadm tools, container runtime)
+  hosts: k8s_cluster
+  become: true
+  handlers:
+    - name: Import handlers
+      ansible.builtin.import_tasks: handlers/main.yml
+  tasks:
+    - name: Add the cluster nodes to /etc/hosts
+      ansible.builtin.import_tasks: tasks/update-hosts-file.yml
+    - name: Upgrade the OS and install the required packages
+      ansible.builtin.import_tasks: tasks/update-os.yml
+    - name: Enable the memory cgroup
+      ansible.builtin.import_tasks: tasks/enable-cgroup-memory.yml
+    - name: Disable swap
+      ansible.builtin.import_tasks: tasks/disable-swap.yml
+    - name: Enable the kernel modules and sysctl settings
+      ansible.builtin.import_tasks: tasks/enable-kernel-modules.yml
+    - name: Install kubeadm, kubelet and kubectl
+      ansible.builtin.import_tasks: tasks/install-kubeadm-tools.yml
+    - name: Install the CRI-O container runtime
+      ansible.builtin.import_tasks: tasks/install-cri-crio.yml
+    - name: Reboot the node now if a change needs it
+      ansible.builtin.meta: flush_handlers
+    - name: Verify the node
+      ansible.builtin.import_tasks: tasks/verify-node.yml
+
+- name: Create the cluster on the control-plane node
+  hosts: k8s_control_plane
+  become: true
+  environment:
+    KUBECONFIG: "{{ kubeconfig_admin }}"
+  tasks:
+    - name: Initialise the control plane
+      ansible.builtin.import_tasks: tasks/init-control-plane.yml
+    - name: Install the Canal CNI
+      ansible.builtin.import_tasks: tasks/install-canal-cni.yml
+    - name: Create the join command for the workers
+      ansible.builtin.import_tasks: tasks/create-join-command.yml
+
+- name: Join the worker nodes
+  hosts: k8s_workers
+  become: true
+  tasks:
+    - name: Join the cluster
+      ansible.builtin.import_tasks: tasks/join-worker-node.yml
+
+- name: Install the add-ons from the control-plane node
+  hosts: k8s_control_plane
+  become: true
+  environment:
+    KUBECONFIG: "{{ kubeconfig_admin }}"
+  tasks:
+    - name: Wait for all nodes
+      ansible.builtin.import_tasks: tasks/wait-for-nodes.yml
+    - name: Install the MetalLB load balancer
+      ansible.builtin.import_tasks: tasks/install-metallb-loadbalancer.yml
+    - name: Install Longhorn storage
+      ansible.builtin.import_tasks: tasks/install-longhorn-storage.yml

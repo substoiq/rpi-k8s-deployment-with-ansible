@@ -1,0 +1,27 @@
+---
+# Runs after the reboot: check that the node is really ready for Kubernetes.
+- name: Refresh the facts after the reboot
+  ansible.builtin.setup:
+    gather_subset:
+      - hardware
+
+- name: Check that swap is off
+  ansible.builtin.assert:
+    that: ansible_facts['swaptotal_mb'] | int == 0
+    fail_msg: "Swap is still active ({{ ansible_facts['swaptotal_mb'] }} MB). Check with: swapon --show"
+    quiet: true
+
+- name: Read the available cgroup controllers
+  ansible.builtin.slurp:
+    src: /sys/fs/cgroup/cgroup.controllers
+  register: cgroup_controllers
+
+- name: Check that the memory cgroup is enabled
+  ansible.builtin.assert:
+    that: "'memory' in (cgroup_controllers.content | b64decode).split()"
+    fail_msg: "The memory cgroup is not enabled. Check /boot/firmware/cmdline.txt for cgroup_enable=memory."
+    quiet: true
+
+- name: Check that CRI-O is running
+  ansible.builtin.command: systemctl is-active crio
+  changed_when: false

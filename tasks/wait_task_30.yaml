@@ -1,3 +1,0 @@
-- name: Wait for kubernetes pods install to be ready
-  ansible.builtin.pause:
-    seconds: 60
