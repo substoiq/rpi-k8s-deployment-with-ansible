@@ -1,23 +1,52 @@
 ---
-- name: Turn off all swap
-  ansible.builtin.command:
-    cmd: swapoff -a
+# kubelet refuses to start while swap is active, so swap is disabled for good.
+#  - Raspberry Pi OS 13 (Trixie): swap is managed by rpi-swap (zram + file).
+#    It is disabled with a drop-in that sets Mechanism=none (see man swap.conf).
+#  - Raspberry Pi OS 12 (Bookworm): swap is managed by dphys-swapfile.
+- name: Get the list of installed packages
+  ansible.builtin.package_facts:
+    manager: apt
 
-- name: Turn off dphys-swapfile
-  ansible.builtin.command:
-    cmd: dphys-swapfile swapoff
+- name: Disable rpi-swap (Trixie)
+  when: "'rpi-swap' in ansible_facts['packages']"
+  block:
+    - name: Create the rpi-swap drop-in directory
+      ansible.builtin.file:
+        path: /etc/rpi/swap.conf.d
+        state: directory
+        mode: "0755"
 
-- name: Disable dphys-swapfile service
-  ansible.builtin.systemd:
-    name: dphys-swapfile
-    enabled: no
-    state: stopped
+    - name: Set the swap mechanism to none
+      ansible.builtin.copy:
+        dest: /etc/rpi/swap.conf.d/90-disable-swap.conf
+        content: |
+          [Main]
+          Mechanism=none
+        mode: "0644"
+      notify: Reboot node
 
-- name: Display free memory
-  ansible.builtin.command:
-    cmd: free -h
-  register: free_memory
+- name: Disable dphys-swapfile (Bookworm)
+  when: "'dphys-swapfile' in ansible_facts['packages']"
+  block:
+    - name: Turn off and remove the swap file
+      ansible.builtin.shell: dphys-swapfile swapoff && dphys-swapfile uninstall
+      args:
+        removes: /var/swap
+      notify: Reboot node
 
-- name: Print free memory
-  ansible.builtin.debug:
-    msg: "{{ free_memory.stdout }}"
+    - name: Disable the dphys-swapfile service
+      ansible.builtin.systemd_service:
+        name: dphys-swapfile
+        enabled: false
+        state: stopped
+
+- name: Comment out swap entries in /etc/fstab
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#\s]\S*\s+\S+\s+swap\s.*)$'
+    replace: '# \1'
+
+- name: Turn off the active swap right now
+  ansible.builtin.command: swapoff -a
+  when: ansible_facts['swaptotal_mb'] | int > 0
+  changed_when: true
