@@ -1,39 +1,13 @@
 ---
-- name: Set today's date
-  ansible.builtin.set_fact:
-    today: "{{ lookup('pipe', 'date +%Y-%m-%d') }}"
-
-- name: Backup the original cmdline.txt file
-  ansible.builtin.copy:
-    src: /boot/firmware/cmdline.txt
-    dest: "/boot/firmware/cmdline.txt.backup-{{ today }}"
-    remote_src: yes
-
-- name: Check if 'cgroup_enable=memory' is in cmdline.txt
-  ansible.builtin.command: grep -q "cgroup_enable=memory" /boot/firmware/cmdline.txt
-  register: grep_result
-  changed_when: false
-  failed_when: false
-
-- name: Display message if 'cgroup_enable=memory' is not in cmdline.txt
-  ansible.builtin.debug:
-    msg: "'cgroup_enable=memory' is not in cmdline.txt"
-  when: grep_result.rc == 1
-
-- name: Update the file with the new config
-  block:
-    - name: Get the first line of the file
-      command: head -n1 /boot/firmware/cmdline.txt
-      register: first_line
-      changed_when: false
-
-    - name: Write the new config to the file
-      copy:
-        content: "{{ first_line.stdout }} cgroup_enable=cpuset cgroup_memory=1 cgroup_enable=memory"
-        dest: /boot/firmware/cmdline.txt
-  when: grep_result.rc != 0
-
-- name: Restart systemd-modules-load service to apply changes
-  ansible.builtin.systemd:
-    name: systemd-modules-load.service
-    state: restarted
+# Kubernetes needs the memory cgroup, which Raspberry Pi OS disables by
+# default. It is switched on in the kernel command line. The kernel reads
+# this file only at boot, so the change notifies the "Reboot node" handler.
+# The regular expression only matches a line that does not have
+# cgroup_enable=memory yet, so a second run changes nothing.
+- name: Enable the memory cgroup in the kernel command line
+  ansible.builtin.replace:
+    path: /boot/firmware/cmdline.txt
+    regexp: '^(?!.*cgroup_enable=memory)(.+)$'
+    replace: '\1 cgroup_enable=cpuset cgroup_memory=1 cgroup_enable=memory'
+    backup: true
+  notify: Reboot node
