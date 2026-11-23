@@ -1,69 +1,50 @@
 ---
-- name: copy metallb-config tmp file to remote host
-  ansible.builtin.copy:
-    src: ../config/k8s-metallb-config.yaml
-    dest: "{{ metallb_config_temp }}"
-
-- name: Get the latest release tag for MetalLB
-  ansible.builtin.uri:
-    url: "{{ api_url_lb }}"
-    return_content: yes
-  register: api_response
-
-- name: Parse the latest tag from the API response
-  ansible.builtin.set_fact:
-    latest_tag_lb: "{{ api_response.json.tag_name }}"
-
-- name: Check if the latest tag is retrieved
-  ansible.builtin.fail:
-    msg: "Failed to retrieve the latest version tag for MetalLB."
-  when: latest_tag_lb is undefined or latest_tag_lb == ""
-
-- name: Display the latest tag for MetalLB
-  ansible.builtin.debug:
-    msg: "Latest version tag for MetalLB is: {{ latest_tag_lb }}"
-
-- name: Update kube-proxy configmap to enable strictARP
+# MetalLB in L2 mode: LoadBalancer services get an address from
+# metallb_ip_range (inventory). The version comes from metallb_version.
+- name: Enable strictARP in kube-proxy (required by MetalLB in L2 mode)
   ansible.builtin.shell: |
-    kubectl get configmap kube-proxy -n kube-system -o yaml | sed -e "s/strictARP: false/strictARP: true/" | kubectl apply -f - -n kube-system
-  environment:
-        KUBECONFIG: "{{ kubeconfig_path }}"
-  become: true
-  register: kube_proxy_update_output
+    set -o pipefail
+    kubectl get configmap kube-proxy -n kube-system -o yaml \
+      | sed -e "s/strictARP: false/strictARP: true/" \
+      | kubectl apply -f - -n kube-system
+  args:
+    executable: /bin/bash
+  register: strict_arp
+  changed_when: strict_arp.stdout is search('configured')
 
-- name: Display kube-proxy configmap update output
-  ansible.builtin.debug:
-    msg: "{{ kube_proxy_update_output.stdout }}"
+- name: Install MetalLB
+  ansible.builtin.command: >-
+    kubectl apply -f https://raw.githubusercontent.com/metallb/metallb/{{ metallb_version }}/config/manifests/metallb-native.yaml
+  register: metallb_apply
+  changed_when: metallb_apply.stdout is search('created|configured')
 
-- name: Apply MetalLB manifest
-  ansible.builtin.command:
-    cmd: kubectl apply -f https://raw.githubusercontent.com/metallb/metallb/{{ latest_tag_lb }}/config/manifests/metallb-native.yaml
-  environment:
-        KUBECONFIG: "{{ kubeconfig_path }}"
-  become: true
-  register: metallb_apply_output
+# The controller also serves the validating webhook: the address pool is
+# rejected as long as it is not ready.
+- name: Wait for the MetalLB controller
+  ansible.builtin.command: kubectl -n metallb-system wait --for=condition=Available deployment/controller --timeout=300s
+  changed_when: false
 
-- name: Display MetalLB apply output
-  ansible.builtin.debug:
-    msg: "{{ metallb_apply_output.stdout }}"
+- name: Wait for the MetalLB speakers
+  ansible.builtin.command: kubectl -n metallb-system rollout status daemonset/speaker --timeout=300s
+  changed_when: false
 
-- name: Wait for MetalLB to be ready
-  ansible.builtin.pause:
-    seconds: 80
-
-- name: Apply MetalLB configuration
-  ansible.builtin.command:
-    cmd: kubectl apply -f "{{ metallb_config_temp }}"
-  environment:
-        KUBECONFIG: "{{ kubeconfig_path }}"
-  become: true
-  register: metallb_config_apply_output
-
-- name: Display MetalLB configuration apply output
-  ansible.builtin.debug:
-    msg: "{{ metallb_config_apply_output.stdout }}"
-
-- name: Remove the metallb-config tmp file
+- name: Create the directory for add-on configuration
   ansible.builtin.file:
-    path: "{{ metallb_config_temp }}"
-    state: absent
+    path: "{{ k8s_addons_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Write the MetalLB address pool configuration
+  ansible.builtin.template:
+    src: metallb-config.yaml.j2
+    dest: "{{ k8s_addons_dir }}/metallb-config.yaml"
+    mode: "0600"
+
+# The webhook can need a few more seconds after the controller is Available.
+- name: Apply the MetalLB address pool
+  ansible.builtin.command: kubectl apply -f {{ k8s_addons_dir }}/metallb-config.yaml
+  register: metallb_config
+  until: metallb_config.rc == 0
+  retries: 12
+  delay: 10
+  changed_when: metallb_config.stdout is search('created|configured')
