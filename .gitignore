@@ -1,0 +1,9 @@
+# macOS
+.DS_Store
+
+# Local inventories: contain your user name, host names and IP addresses
+inventory/*
+!inventory/example.yml
+
+# Ansible runtime files
+*.retry

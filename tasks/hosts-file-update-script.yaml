@@ -1,0 +1,70 @@
+---
+- name: Set today's date
+  ansible.builtin.set_fact:
+    today: "{{ lookup('pipe', 'date +%Y-%m-%d-%H:%M:%S') }}"
+
+- name: "Backup the original {{ target_file }} file"
+  ansible.builtin.copy:
+    src: "{{ target_file }}"
+    dest: "{{ target_file }}.backup-{{ today }}"
+    remote_src: yes
+
+- name: copy hosts-file.csv to remote host
+  ansible.builtin.copy:
+    src: ./hosts-file.csv
+    dest: "{{ input_file }}"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: "Check if {{ input_file }} exists"
+  ansible.builtin.stat:
+    path: /etc/hosts-file.csv
+  register: input_file_stat
+  failed_when: not input_file_stat.stat.exists
+
+- name: "Remove localhost entry (127.0.0.1) from {{ target_file }}"
+  ansible.builtin.lineinfile:
+    path: "{{ target_file }}"
+    regexp: '^127\.0\.0\.1'
+    state: absent
+
+- name: 'Check if "### k8s-hosts: " is in /etc/hosts'
+  ansible.builtin.command: grep -q "### k8s-hosts:" /etc/hosts
+  register: grep_result
+  changed_when: false
+  failed_when: false
+
+- name: Display message if "### k8s-hosts:" is not in /etc/hosts
+  ansible.builtin.debug:
+    msg: "'### k8s-hosts:' is not in /etc/hosts"
+  when: grep_result.rc == 1
+
+- name: Check if the line exists and create or update it
+  ansible.builtin.lineinfile:
+    path: "{{ target_file }}"
+    regexp: '^### k8s-hosts:'
+    line: "### k8s-hosts: added-{{ ansible_date_time.iso8601 }}"
+    create: yes
+  when: grep_result.rc == 1
+
+- name: Read CSV and update /etc/hosts
+  ansible.builtin.command:
+    cmd: cat "{{ input_file }}"
+  register: input_file_content
+
+- name: Update /etc/hosts with entries from the input file
+  ansible.builtin.lineinfile:
+    path: "{{ target_file }}"
+    line: "{{ item }}"
+    state: present
+  loop: "{{ input_file_content.stdout_lines }}"
+
+- name: remove file from remote host
+  ansible.builtin.file:
+    path: "{{ input_file }}"
+    state: absent
+
+- name: Print final message
+  ansible.builtin.debug:
+    msg: "{{ target_file }} file updated successfully."

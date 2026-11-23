@@ -1,0 +1,30 @@
+---
+- name: Get the latest release tag for Calico
+  ansible.builtin.uri:
+    url: "{{ api_url_cni }}"
+    return_content: yes
+  register: api_response
+
+- name: Parse the latest tag from the API response
+  ansible.builtin.set_fact:
+    latest_tag_cni: "{{ api_response.json.tag_name }}"
+
+- name: Fail if the latest tag is not retrieved
+  ansible.builtin.fail:
+    msg: "Failed to retrieve the latest version tag for Calico."
+  when: latest_tag_cni is undefined or latest_tag_cni == ""
+
+- name: Display the latest tag for Calico
+  ansible.builtin.debug:
+    msg: "Latest version tag for Calico is: {{ latest_tag_cni }}"
+
+- name: Apply Calico CNI manifest
+  ansible.builtin.command:
+    cmd: kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/{{ latest_tag_cni }}/manifests/canal.yaml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  register: kubectl_apply_output
+
+- name: Display kubectl apply output
+  ansible.builtin.debug:
+    msg: "{{ kubectl_apply_output.stdout }}"

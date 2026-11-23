@@ -1,0 +1,75 @@
+---
+- name: copy hosts-file.csv to remote host
+  ansible.builtin.copy:
+    src: ../config/k8s-longhorn-ui-svc.yaml
+    dest: "{{ longhorn_config_temp }}"
+
+- name: Get the latest release tag for Longhorn
+  ansible.builtin.uri:
+    url: "{{ api_url_storage }}"
+    return_content: yes
+  register: api_response
+
+- name: Parse the latest tag from the API response
+  ansible.builtin.set_fact:
+    latest_tag_storage: "{{ api_response.json.tag_name }}"
+
+- name: Fail if the latest tag is not retrieved
+  ansible.builtin.fail:
+    msg: "==== Failed to retrieve the latest version tag. ===="
+  when: latest_tag_storage is undefined or latest_tag_storage == ""
+
+- name: Display the latest tag for Longhorn
+  ansible.builtin.debug:
+    msg: "Latest version tag for Longhorn is: {{ latest_tag_storage }}"
+
+- name: Set script URL
+  ansible.builtin.set_fact:
+    script_url: "https://raw.githubusercontent.com/longhorn/longhorn/{{ latest_tag_storage }}/scripts/environment_check.sh"
+
+- name: Download and run the Longhorn environment check script
+  ansible.builtin.shell: 
+    cmd: curl -sSfL "{{ script_url }}" | bash
+  environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+  become: true
+  register: script_output
+  ignore_errors: true
+
+- name: Display script output
+  ansible.builtin.debug:
+    msg: "{{ script_output.stdout }}"
+
+- name: Fail if there are errors or warnings in the script output
+  ansible.builtin.fail:
+    msg: "Error or warning detected. Exiting."
+  when: script_output.stdout | regex_search('(\[ERROR\]|\[WARN\])')
+
+- name: Apply Longhorn deployment manifest
+  ansible.builtin.command:
+    cmd: kubectl apply -f https://raw.githubusercontent.com/longhorn/longhorn/{{ latest_tag_storage }}/deploy/longhorn.yaml
+  environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+  become: true
+  register: kubectl_apply_output
+
+- name: Display kubectl apply output
+  ansible.builtin.debug:
+    msg: "{{ kubectl_apply_output.stdout }}"
+
+- name: Apply Longhorn UI service manifest
+  ansible.builtin.command:
+    cmd: kubectl apply -f "{{ longhorn_config_temp }}"
+  environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+  become: true
+  register: kubectl_ui_apply_output
+
+- name: Display kubectl UI apply output
+  ansible.builtin.debug:
+    msg: "{{ kubectl_ui_apply_output.stdout }}"
+
+- name: Remove the temporary key file
+  ansible.builtin.file:
+    path: "{{ longhorn_config_temp }}"
+    state: absent

@@ -1,0 +1,25 @@
+---
+ansible_user: "pi"
+
+# vars for hosts file update
+input_file: "/etc/hosts-file.csv"
+target_file: "/etc/hosts"
+# vars for cri-o
+os_version: "Debian_12"
+crio_version: "1.28"
+
+# join_command_file: "../3-kubeadm-join-worker-nodes.sh"
+
+kubeconfig_path: "/home/pi/.kube/config"
+
+api_url_cni: "https://api.github.com/repos/projectcalico/calico/releases/latest"
+
+control_plane_port: 6443
+join_command_file: "/home/pi/join_worker_nodes"
+join_command: ""
+
+api_url_lb: "https://api.github.com/repos/metallb/metallb/releases/latest"
+metallb_config_temp: /tmp/k8s-metallb-config.yaml
+
+api_url_storage: "https://api.github.com/repos/longhorn/longhorn/releases/latest"
+longhorn_config_temp: /tmp/k8s-longhorn-ui-svc.yaml

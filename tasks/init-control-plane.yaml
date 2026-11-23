@@ -1,0 +1,86 @@
+---
+- name: Check if br_netfilter module is loaded
+  ansible.builtin.shell:
+    cmd: lsmod | grep br_netfilter
+  register: br_netfilter_status
+  ignore_errors: true
+
+- name: Check if kubeadm init has already been run
+  ansible.builtin.command:
+    cmd: test -f /etc/kubernetes/admin.conf
+  register: kubeadm_init_check
+  ignore_errors: true
+  failed_when: kubeadm_init_check.rc != 0 and kubeadm_init_check.rc != 1
+  changed_when: false
+
+- name: Initialize Kubernetes control-plane node
+  block:
+    - name: Enable kubelet service
+      ansible.builtin.systemd:
+        name: kubelet
+        enabled: yes
+
+    - name: Pull kubeadm images
+      ansible.builtin.command:
+        cmd: kubeadm config images pull
+
+    - name: Initialize Kubernetes master node
+      ansible.builtin.command:
+        cmd: kubeadm init --pod-network-cidr=10.244.0.0/16
+
+    - name: Create .kube directory
+      ansible.builtin.file:
+        path: "/home/pi/.kube"
+        state: directory
+        mode: '0755'
+
+    - name: Copy admin.conf to user's kube config
+      ansible.builtin.copy:
+        src: /etc/kubernetes/admin.conf
+        dest: "/home/pi/.kube/config"
+        remote_src: yes
+        owner: "pi"
+        group: "pi"
+        mode: '0644'
+
+    - name: Check if KUBECONFIG environment variable is in .bashrc
+      ansible.builtin.command: 
+        cmd: grep -q "KUBECONFIG" /home/pi/.bashrc
+      register: kubeconfig_status
+      changed_when: false
+      failed_when: false
+
+    - name: Set KUBECONFIG environment variable
+      ansible.builtin.shell: 
+        cmd: echo 'export KUBECONFIG=/home/pi/.kube/config' >> /home/pi/.bashrc
+      when: kubeconfig_status.rc == 1
+  when: 
+  - kubeadm_init_check.rc == 1
+  - br_netfilter_status.rc == 0
+
+- name: STEP 8.15 tainted control-plane node for running pods
+  block:
+    - name: Check if control-plane taint exists
+      ansible.builtin.command:
+        cmd: kubectl get node {{ ansible_facts['hostname'] }} -o jsonpath='{.spec.taints}'
+      register: taints_output
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+
+    - name: Remove control-plane taint if it exists
+      ansible.builtin.command:
+        cmd: kubectl taint nodes {{ ansible_facts['hostname'] }} node-role.kubernetes.io/control-plane-
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      when: "'node-role.kubernetes.io/control-plane' in taints_output.stdout"
+
+- name: STEP 8.12 Check kubectl status of nodes and pods
+  ansible.builtin.command:
+    cmd: kubectl cluster-info | grep "Kubernetes"
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  register: kubectl_status
+
+- name: STEP 8.13 Display kubectl status
+  ansible.builtin.debug:
+    msg: "{{ kubectl_status.stdout_lines[0] }}"

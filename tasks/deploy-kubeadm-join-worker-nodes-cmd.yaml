@@ -1,0 +1,13 @@
+---
+- name: Print join command for debugging
+  ansible.builtin.debug:
+    msg: "{{ join_command }}"
+
+- name: Execute join command
+  ansible.builtin.command: 
+    cmd: "{{ join_command }}"
+  register: join_result
+
+- name: Print join command for debugging
+  ansible.builtin.debug:
+    msg: "{{ join_result }}"

@@ -1,0 +1,68 @@
+---
+- name: Add Kubernetes apt repository
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.28/deb/ /"
+    state: present
+    filename: "kubernetes"
+    update_cache: no
+
+- name: Download Release key for Kubernetes
+  ansible.builtin.get_url:
+    url: https://pkgs.k8s.io/core:/stable:/v1.28/deb/Release.key # Replace with the actual URL to the APT key
+    dest: /tmp/k8s-release.key
+  become: true
+  when:
+  - ansible_facts.os_family == "Debian"
+  - ansible_distribution_version is version('11.0', '>=')
+
+- name: Dearmor kubernetes key and add to trusted
+  ansible.builtin.shell:
+    cmd: gpg --yes --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg < /tmp/k8s-release.key
+  become: true
+  when:
+  - ansible_facts.os_family == "Debian"
+  - ansible_distribution_version is version('11.0', '>=')
+
+- name: Remove the temporary key file
+  ansible.builtin.file:
+    path: /tmp/k8s-release.key
+    state: absent
+
+- name: Update apt cache
+  ansible.builtin.apt:
+    update_cache: yes
+
+- name: Install required packages
+  ansible.builtin.apt:
+    name:
+      - kubelet
+      - kubeadm
+      - kubectl
+    state: present
+
+- name: Hold Kubernetes packages
+  ansible.builtin.command:
+    cmd: "sudo apt-mark hold {{ item }}"
+  with_items:
+    - kubelet
+    - kubeadm
+    - kubectl
+  changed_when: false
+
+- name: Check kubectl version
+  ansible.builtin.command:
+    cmd: kubectl version --client
+  register: kubectl_version
+
+- name: Print kubectl version
+  ansible.builtin.debug:
+    msg: "{{ kubectl_version.stdout }}"
+
+- name: Check kubeadm version
+  ansible.builtin.command:
+    cmd: kubeadm version
+  register: kubeadm_version
+
+- name: Print kubeadm version
+  ansible.builtin.debug:
+    msg: "{{ kubeadm_version.stdout }}"

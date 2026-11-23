@@ -1,0 +1,20 @@
+---
+- name: Reboot the system
+  reboot:
+    msg: "Reboot initiated by Ansible after updates"
+    connect_timeout: 5   # Time in seconds to wait for the host to shutdown/reboot.
+    reboot_timeout: 600  # Total time to wait for the machine to reboot.
+    pre_reboot_delay: 0  # Seconds to wait before shutdown/reboot.
+    post_reboot_delay: 15 # Time in seconds to wait after the system is back up to continue with the playbook.
+    test_command: whoami  # Command to run as a test to ensure the system is back up.
+
+- name: Ping all hosts to verify connectivity
+  ping:
+
+- name: Remove unused packages
+  apt:
+    autoremove: yes    # Clean up unused dependencies
+
+- name: Clean up package cache
+  apt:
+    autoclean: yes     # Clean up the local repository of retrieved package files

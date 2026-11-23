@@ -1,0 +1,23 @@
+---
+- name: Turn off all swap
+  ansible.builtin.command:
+    cmd: swapoff -a
+
+- name: Turn off dphys-swapfile
+  ansible.builtin.command:
+    cmd: dphys-swapfile swapoff
+
+- name: Disable dphys-swapfile service
+  ansible.builtin.systemd:
+    name: dphys-swapfile
+    enabled: no
+    state: stopped
+
+- name: Display free memory
+  ansible.builtin.command:
+    cmd: free -h
+  register: free_memory
+
+- name: Print free memory
+  ansible.builtin.debug:
+    msg: "{{ free_memory.stdout }}"

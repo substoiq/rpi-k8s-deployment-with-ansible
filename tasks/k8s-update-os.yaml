@@ -1,0 +1,88 @@
+---
+- name: Update OS
+  ansible.builtin.apt:
+    # update_cache: yes
+    upgrade: full
+    cache_valid_time: 3600
+
+- name: Install required packages
+  ansible.builtin.apt:
+    name:
+      - curl
+      - jq
+      - open-iscsi
+      - nfs-common
+      - apt-transport-https
+      - wget
+      - git
+      - cryptsetup-bin
+      - gpg
+      - firewalld
+      # - ansible
+    state: present
+    update_cache: yes
+  when: ansible_facts.os_family == "Debian"
+
+- name: Load iscsi_tcp module
+  ansible.builtin.modprobe:
+    name: iscsi_tcp
+    state: present
+
+- name: Disable firewalld
+  ansible.builtin.systemd:
+    name: firewalld
+    enabled: no
+    state: stopped
+
+- name: Enable and start iscsid service for longhorn storage
+  ansible.builtin.systemd:
+    name: iscsid
+    enabled: yes
+    state: started
+
+- name: List installed packages
+  ansible.builtin.shell: apt list --installed curl jq open-iscsi nfs-common apt-transport-https ansible wget git cryptsetup-bin firewalld
+  register: installed_packages
+
+- name: Display installed packages
+  ansible.builtin.debug:
+    var: installed_packages.stdout_lines
+
+- name: Copy admin.conf to user's kube config
+  ansible.builtin.copy:
+    src: ../config/.bash_aliases
+    dest: "/home/pi/.bash_aliases"
+    owner: "pi"
+    group: "pi"
+    mode: '0644'
+
+- name: Add custom lines to the end of .bashrc
+  ansible.builtin.lineinfile:
+    path: /home/{{ ansible_user }}/.bashrc
+    insertafter: EOF
+    line: "{{ item }}"
+  with_items:
+    - "# Custom environment variables"
+    - "# flash red led on login"
+    - "echo heartbeat | sudo tee /sys/class/leds/PWR/trigger > NULL"
+  become_user: "{{ ansible_user }}"
+
+- name: Add custom lines to the end of .bash_logout
+  ansible.builtin.lineinfile:
+    path: /home/{{ ansible_user }}/.bash_logout
+    insertafter: EOF
+    line: "{{ item }}"
+  with_items:
+    - "# Custom environment variables"
+    - "# flash red led on login"
+    - "echo none | sudo tee /sys/class/leds/PWR/trigger > NULL"
+  become_user: "{{ ansible_user }}"
+
+- name: Add custom lines to the end of /etc/rc.local
+  ansible.builtin.lineinfile:
+    path: /etc/rc.local
+    insertbefore: "exit 0"
+    line: "{{ item }}"
+  with_items:
+    - "# sets rpi onboard red led OFF after reboot"
+    - "echo none | sudo tee /sys/class/leds/PWR/trigger > NULL"

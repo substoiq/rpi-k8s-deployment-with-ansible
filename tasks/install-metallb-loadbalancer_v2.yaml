@@ -1,0 +1,69 @@
+---
+- name: copy metallb-config tmp file to remote host
+  ansible.builtin.copy:
+    src: ../config/k8s-metallb-config.yaml
+    dest: "{{ metallb_config_temp }}"
+
+- name: Get the latest release tag for MetalLB
+  ansible.builtin.uri:
+    url: "{{ api_url_lb }}"
+    return_content: yes
+  register: api_response
+
+- name: Parse the latest tag from the API response
+  ansible.builtin.set_fact:
+    latest_tag_lb: "{{ api_response.json.tag_name }}"
+
+- name: Check if the latest tag is retrieved
+  ansible.builtin.fail:
+    msg: "Failed to retrieve the latest version tag for MetalLB."
+  when: latest_tag_lb is undefined or latest_tag_lb == ""
+
+- name: Display the latest tag for MetalLB
+  ansible.builtin.debug:
+    msg: "Latest version tag for MetalLB is: {{ latest_tag_lb }}"
+
+- name: Update kube-proxy configmap to enable strictARP
+  ansible.builtin.shell: |
+    kubectl get configmap kube-proxy -n kube-system -o yaml | sed -e "s/strictARP: false/strictARP: true/" | kubectl apply -f - -n kube-system
+  environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+  become: true
+  register: kube_proxy_update_output
+
+- name: Display kube-proxy configmap update output
+  ansible.builtin.debug:
+    msg: "{{ kube_proxy_update_output.stdout }}"
+
+- name: Apply MetalLB manifest
+  ansible.builtin.command:
+    cmd: kubectl apply -f https://raw.githubusercontent.com/metallb/metallb/{{ latest_tag_lb }}/config/manifests/metallb-native.yaml
+  environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+  become: true
+  register: metallb_apply_output
+
+- name: Display MetalLB apply output
+  ansible.builtin.debug:
+    msg: "{{ metallb_apply_output.stdout }}"
+
+- name: Wait for MetalLB to be ready
+  ansible.builtin.pause:
+    seconds: 80
+
+- name: Apply MetalLB configuration
+  ansible.builtin.command:
+    cmd: kubectl apply -f "{{ metallb_config_temp }}"
+  environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+  become: true
+  register: metallb_config_apply_output
+
+- name: Display MetalLB configuration apply output
+  ansible.builtin.debug:
+    msg: "{{ metallb_config_apply_output.stdout }}"
+
+- name: Remove the metallb-config tmp file
+  ansible.builtin.file:
+    path: "{{ metallb_config_temp }}"
+    state: absent
