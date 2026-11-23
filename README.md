@@ -2,7 +2,7 @@
 
 # Kubernetes on Raspberry Pi 4 with kubeadm and Ansible
 
-Ansible playbooks that turn a set of Raspberry Pi 4 boards (4–8 GB RAM, booting from a USB SSD) into a bare-metal Kubernetes cluster, in **one unattended run**, reboots included:
+Ansible roles and playbooks that turn a set of Raspberry Pi 4 boards (4–8 GB RAM, booting from a USB SSD) into a bare-metal Kubernetes cluster, in **one unattended run**, reboots included:
 
 - **kubeadm** cluster with one control-plane node and any number of worker nodes
 - **CRI-O** as container runtime
@@ -10,19 +10,22 @@ Ansible playbooks that turn a set of Raspberry Pi 4 boards (4–8 GB RAM, bootin
 - **MetalLB** (L2 mode), so `LoadBalancer` services get an IP address from your local network
 - **Longhorn** distributed block storage on the SSDs of the nodes
 
+A second playbook, `update.yml`, keeps the OS of a running cluster up to date, one node at a time.
+
 Target OS: **Raspberry Pi OS Lite (64-bit), Debian 13 "Trixie"**. Bookworm (Debian 12) still works.
 
 ## Versions
 
-All versions are pinned in [`group_vars/all.yml`](group_vars/all.yml), so every install gives the same result.
+All versions are pinned in the role defaults, so every install gives the same result. You can override them in your inventory.
 
-| Component | Version | Source |
+| Component | Version | Variable (file) |
 |---|---|---|
-| Kubernetes (kubeadm, kubelet, kubectl) | v1.36 | pkgs.k8s.io |
-| CRI-O | v1.36 (must match Kubernetes) | download.opensuse.org `isv:cri-o` |
-| Canal (Calico) | v3.32.4 | github.com/projectcalico/calico |
-| MetalLB | v0.16.2 | github.com/metallb/metallb |
-| Longhorn + longhornctl | v1.12.2 | github.com/longhorn/longhorn |
+| Kubernetes (kubeadm, kubelet, kubectl) | v1.36 | `k8s_version` (`roles/k8s/defaults/main.yml`) |
+| CRI-O (same minor version as Kubernetes) | v1.36 | `k8s_crio_version` (`roles/k8s/defaults/main.yml`) |
+| Canal (from the Calico release) | v3.32.4 | `canal_version` (`roles/canal/defaults/main.yml`) |
+| MetalLB | v0.16.2 | `metallb_version` (`roles/metallb/defaults/main.yml`) |
+| Longhorn + longhornctl | v1.12.2 | `longhorn_version` (`roles/longhorn/defaults/main.yml`) |
+| Ansible collections | community.general 14.x, ansible.posix 2.x | `requirements.yml` |
 
 ## Architecture
 
@@ -44,7 +47,7 @@ All versions are pinned in [`group_vars/all.yml`](group_vars/all.yml), so every 
    Longhorn:            replicated volumes on the SSDs of all nodes
 ```
 
-The control-plane taint is removed, so the control-plane node also runs workloads.
+The control-plane taint is removed, so the control-plane node also runs workloads (switch this off with `control_plane_schedulable: false`).
 
 ## Hardware
 
@@ -71,51 +74,43 @@ No SD card is needed: the Pi 4 boots from USB. If a Pi does not boot from the SS
 
 ```
 .
-├── site.yml                          Main playbook: the whole installation
-├── poweroff.yml                      Power off all nodes (workers first)
-├── ansible.cfg                       Ansible settings (no default inventory, on purpose)
-├── requirements.yml                  Required Ansible collections
+├── site.yml                  Install the cluster (the whole installation)
+├── update.yml                Rolling OS update of a running cluster, one node at a time
+├── poweroff.yml              Power off all nodes (workers first)
+├── ansible.cfg               Ansible settings (no default inventory, on purpose)
+├── requirements.yml          Required Ansible collections (pinned)
 ├── inventory/
-│   └── example.yml                   Example inventory: copy it and fill it in
-├── group_vars/
-│   └── all.yml                       Shared defaults: versions, pod network, paths
-├── handlers/
-│   └── main.yml                      "Reboot node" handler
-├── tasks/                            Building blocks imported by site.yml
-│   ├── check-settings.yml            Stops early when the inventory is incomplete
-│   ├── update-hosts-file.yml         Adds all nodes to /etc/hosts (from the inventory)
-│   ├── update-os.yml                 OS upgrade, packages for Longhorn, LED/alias extras
-│   ├── enable-cgroup-memory.yml      Memory cgroup in /boot/firmware/cmdline.txt
-│   ├── disable-swap.yml              Disables swap for good (rpi-swap / dphys-swapfile)
-│   ├── enable-kernel-modules.yml     overlay, br_netfilter and sysctl settings
-│   ├── install-kubeadm-tools.yml     kubeadm, kubelet, kubectl
-│   ├── install-cri-crio.yml          CRI-O container runtime
-│   ├── verify-node.yml               After the reboot: swap off, memory cgroup, CRI-O
-│   ├── init-control-plane.yml        kubeadm init + kubectl access for the admin user
-│   ├── install-canal-cni.yml         Canal CNI
-│   ├── create-join-command.yml       Join command for the workers (kept in memory only)
-│   ├── join-worker-node.yml          Joins a worker to the cluster
-│   ├── wait-for-nodes.yml            Waits until all nodes are Ready
-│   ├── install-metallb-loadbalancer.yml
-│   └── install-longhorn-storage.yml  Preflight check (longhornctl) + Longhorn
-├── templates/
-│   └── metallb-config.yaml.j2        MetalLB address pool (filled from the inventory)
-└── files/
-    ├── bash_aliases                  Shell aliases for the admin user
-    └── longhorn-ui-svc.yaml          LoadBalancer service for the Longhorn UI
+│   └── example.yml           Example inventory: copy it and fill it in
+└── roles/
+    ├── k8s/                  Shared defaults (versions, admin user, paths) and checks
+    │   ├── defaults/main.yml
+    │   └── tasks/            check.yml (inventory checks), wait_for_nodes.yml
+    ├── node/                 Prepare a node
+    │   ├── defaults/main.yml extras switches, package repositories
+    │   ├── handlers/main.yml "Reboot node"
+    │   ├── files/bash_aliases
+    │   └── tasks/            hosts_file, os, extras, cgroup_memory, swap, kernel_modules,
+    │                         kubeadm_tools, crio, verify, rolling_update (for update.yml)
+    ├── control_plane/        kubeadm init, kubectl access for the admin user
+    ├── canal/                Canal CNI
+    ├── worker/               Join the workers (token only when needed)
+    ├── metallb/              MetalLB + address pool (templates/metallb-config.yaml.j2)
+    └── longhorn/             longhornctl preflight check + Longhorn + UI service
 ```
 
-## What happens in one run
+Every role except `k8s` depends on `k8s` (`meta/main.yml`), so the shared defaults are available everywhere. Variables start with the name of their role, for example `metallb_ip_range` or `node_bash_aliases`.
 
-`site.yml` has five plays:
+## What happens in one run of site.yml
 
-1. **Check** (all nodes): inventory complete, host name matches the inventory, 64-bit Raspberry Pi OS.
-2. **Prepare** (all nodes): `/etc/hosts`, OS upgrade, memory cgroup, swap off, kernel modules, kubeadm tools, CRI-O. Then **reboot**, but only when a change needs it, and a check that the node is ready.
-3. **Create the cluster** (control plane): `kubeadm init`, kubectl access, Canal, join command.
-4. **Join** (workers): `kubeadm join`.
-5. **Add-ons** (control plane): wait for all nodes, MetalLB, Longhorn. At the end the address of the Longhorn UI is shown.
+1. **Check** (all nodes): inventory complete, Kubernetes and CRI-O versions match, host name matches the inventory, 64-bit Raspberry Pi OS.
+2. **Prepare** (all nodes, role `node`): `/etc/hosts`, OS upgrade, memory cgroup, swap off, kernel modules, kubeadm tools, CRI-O. Then a **reboot** when a change needs it, and a check that the node is ready (swap off, memory cgroup, CRI-O running).
+3. **Create the cluster** (control plane, roles `control_plane` and `canal`): `kubeadm init`, kubectl access, Canal.
+4. **Join** (workers, role `worker`): a join token is created only when a worker still has to join.
+5. **Add-ons** (control plane, roles `metallb` and `longhorn`): wait for all nodes, MetalLB, Longhorn. At the end the address of the Longhorn UI is shown.
 
-The playbook waits for components with `kubectl wait` / `rollout status` instead of fixed pauses. Running it again is safe: steps that are already done are skipped.
+The playbook waits for components with `kubectl wait` / `rollout status` instead of fixed pauses.
+
+**Running site.yml again is safe.** Steps that are already done are skipped. Nodes that already run in the cluster are **not** upgraded and **not** rebooted: rebooting all nodes at the same time would take the cluster down. Use `update.yml` for that (step 6). A new node that you add to the inventory is installed and joined.
 
 ## Step 1 – Prepare the SSDs
 
@@ -146,16 +141,16 @@ ansible-galaxy collection install -r requirements.yml
 cp inventory/example.yml inventory/<cluster>.yml      # for example inventory/red.yml
 ```
 
-Everything in `inventory/` except `example.yml` is ignored by git, so your user name, host names and IP addresses stay on your own computer.
+Everything in `inventory/` except `example.yml` is ignored by git, so your user name, host names and IP addresses stay on your own computer. Use one inventory file per cluster.
 
 **Required:**
 
 | Setting | What to fill in |
 |---|---|
-| host names under `k8s_control_plane` and `k8s_workers` | The host names you set in Raspberry Pi Imager. Exactly **one** control-plane node. |
+| host names under `k8s_control_plane` and `k8s_workers` | The host names you set in Raspberry Pi Imager. Exactly **one** control-plane node. The group names themselves are fixed. |
 | `ansible_host` per node | The fixed IP address of the node. |
 | `ansible_user` | The user you created in Raspberry Pi Imager. |
-| `metallb_ip_range` | Free addresses for LoadBalancer services, for example `192.168.100.200-192.168.100.250`. Same network as the nodes, **outside the DHCP range** of your router, without the router or the nodes. For a second cluster on the same network, use a different range. |
+| `metallb_ip_range` | Free addresses for LoadBalancer services, for example `192.168.100.200-192.168.100.250`. Same network as the nodes, **outside the DHCP range** of your router, without the router or the nodes. A second cluster on the same network needs a different range. |
 
 **Optional** (with their default):
 
@@ -164,8 +159,10 @@ Everything in `inventory/` except `example.yml` is ignored by git, so your user 
 | `k8s_admin_user` | `ansible_user` | User that gets kubectl access (`~/.kube/config`) |
 | `control_plane_ip` | address of the default route | Address the API server listens on |
 | `control_plane_schedulable` | `true` | Also run normal workloads on the control-plane node |
-| `node_bash_aliases` | `true` | Install `files/bash_aliases` for the admin user |
-| `node_led_heartbeat_on_login` | `true` | Blink the red power LED while the admin user is logged in; LED off at boot |
+| `node_bash_aliases` | `false` | Install `roles/node/files/bash_aliases` for the admin user |
+| `node_led_heartbeat_on_login` | `false` | Blink the red power LED while the admin user is logged in; LED off at boot |
+
+Any other value from `roles/*/defaults/main.yml` can be overridden in the inventory as well, for example `k8s_version`. Inventory values always win over role defaults.
 
 Check that Ansible reaches all nodes:
 
@@ -194,6 +191,22 @@ kubectl -n longhorn-system get svc longhorn-loadbalancer   # address of the Long
 
 To use kubectl on your own computer, copy `~/.kube/config` from the control-plane node to `~/.kube/config` on your computer.
 
+## Step 6 – Keep the OS up to date
+
+```bash
+ansible-playbook -i inventory/<cluster>.yml update.yml
+```
+
+`update.yml` handles **one node at a time**, the workers first and the control plane last. For every node with updates it:
+
+1. drains the node (its pods move to the other nodes),
+2. upgrades all packages,
+3. reboots,
+4. waits until the node is `Ready`,
+5. uncordons it (pods are allowed on it again).
+
+Nodes without updates are skipped. The run stops at the first node that fails, so at most one node is out of service. The Kubernetes packages (kubelet, kubeadm, kubectl) are on hold and are not upgraded: upgrading Kubernetes itself is a separate procedure (`kubeadm upgrade`) and is not covered.
+
 Power off the whole cluster:
 
 ```bash
@@ -206,19 +219,24 @@ ansible-playbook -i inventory/<cluster>.yml poweroff.yml
 |---|---|
 | `Check that the host name of the node matches the inventory` fails | The inventory name must be the host name of the node. Change the inventory, or the host name of the node. |
 | `Check the required inventory settings` fails | `ansible_user` or `metallb_ip_range` is missing in your inventory. |
+| `Check that the Kubernetes and CRI-O versions match` fails | Give `k8s_version` and `k8s_crio_version` the same minor version, for example both `v1.36`. |
 | `Check that swap is off` fails | On Trixie `/etc/rpi/swap.conf.d/90-disable-swap.conf` must exist. Check with `swapon --show` and run the playbook again. |
+| `Stop when the cluster does not exist yet` fails | You ran the workers only (`--limit`). Run `site.yml` for the whole cluster first. |
 | `Join the cluster` fails, output is censored | The join command contains a secret token and is hidden. Run again with `-e show_secrets=true` to see the error. |
 | A service stays `<pending>` for an external IP | MetalLB has no free address: check `metallb_ip_range` and `kubectl -n metallb-system get ipaddresspool`. |
-| Longhorn preflight reports errors | Read the output of the task; usually `open-iscsi` / `iscsid` is missing on a node. Warnings are shown but do not stop the run. |
+| `Stop when the preflight check found errors` | Read the `error:` lists in the output of the preflight check; usually a package or `iscsid` is missing on a node. Warnings (`warn:`) are shown but do not stop the run. |
+| `update.yml` stops at `Drain the node` | A pod cannot be moved, often because of a PodDisruptionBudget or a Longhorn volume with its last replica on this node. The node stays cordoned: fix the cause and run `update.yml` again, or `kubectl uncordon <node>`. |
 | USB SSD disconnects | Use the official power supply, or an adapter with its own power. |
 
 ## Changing versions
 
-Change the versions in `group_vars/all.yml`. Keep `k8s_version` and `crio_version` at the same minor version and check the compatibility notes of Calico, MetalLB and Longhorn for the Kubernetes version. The playbook installs a new cluster; upgrading an existing cluster is a separate procedure (`kubeadm upgrade`) and is not covered.
+Override the versions in your inventory, or change them in the role defaults (see the table at the top). Keep `k8s_version` and `k8s_crio_version` at the same minor version (the playbook checks this) and check the compatibility notes of Calico, MetalLB and Longhorn for the Kubernetes version. `site.yml` installs a new cluster; upgrading Kubernetes on an existing cluster (`kubeadm upgrade`) is not covered.
 
 ## Roadmap
 
 - [ ] Replace the `kubectl` commands with the `kubernetes.core` collection (Python Kubernetes client)
-- [ ] Turn the task files into roles
+- [ ] Playbook for upgrading Kubernetes itself (`kubeadm upgrade`)
+- [x] Roles with defaults that can be overridden in the inventory
+- [x] Rolling OS updates (`update.yml`)
 - [x] Remove unnecessary steps and fixed waiting times
-- [x] Check whether parts of the installation have already been done (a second run skips them)
+- [x] Skip parts of the installation that have already been done
