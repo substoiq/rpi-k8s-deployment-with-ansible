@@ -51,14 +51,14 @@
 - name: Copy admin.conf to user's kube config
   ansible.builtin.copy:
     src: ../config/.bash_aliases
-    dest: "/home/pi/.bash_aliases"
-    owner: "pi"
-    group: "pi"
+    dest: "{{ admin_home }}/.bash_aliases"
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
     mode: '0644'
 
 - name: Add custom lines to the end of .bashrc
   ansible.builtin.lineinfile:
-    path: /home/{{ ansible_user }}/.bashrc
+    path: {{ admin_home }}/.bashrc
     insertafter: EOF
     line: "{{ item }}"
   with_items:
@@ -69,7 +69,7 @@
 
 - name: Add custom lines to the end of .bash_logout
   ansible.builtin.lineinfile:
-    path: /home/{{ ansible_user }}/.bash_logout
+    path: {{ admin_home }}/.bash_logout
     insertafter: EOF
     line: "{{ item }}"
   with_items:

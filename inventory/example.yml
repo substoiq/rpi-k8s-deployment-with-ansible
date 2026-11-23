@@ -1,0 +1,37 @@
+---
+# Example inventory. Make a copy per cluster and fill it in:
+#   cp inventory/example.yml inventory/<cluster>.yml
+# Everything in inventory/ except this file is ignored by git, so your user
+# name, host names and IP addresses stay on your own computer.
+#
+# The group names are fixed: the playbooks use k8s_cluster,
+# k8s_control_plane (exactly one node) and k8s_workers.
+k8s_cluster:
+  vars:
+    # SSH user on the nodes: the user you created in Raspberry Pi Imager.
+    ansible_user: pi-admin
+
+    # MetalLB address pool for LoadBalancer services. Use a free range in the
+    # same network as the nodes, outside the DHCP range of your router, and
+    # without the router or the nodes themselves.
+    metallb_ip_range: "192.168.100.200-192.168.100.250"
+
+    # Optional settings, shown with their default value:
+    # k8s_admin_user: pi-admin            # user that gets kubectl access (default: ansible_user)
+    # control_plane_ip: ""                # API server address (default: address of the default route)
+    # control_plane_schedulable: true     # also run normal workloads on the control-plane node
+    # node_bash_aliases: true             # install files/bash_aliases for the admin user
+    # node_led_heartbeat_on_login: true   # blink the red power LED while the admin user is logged in
+  children:
+    k8s_control_plane:
+      hosts:
+        k8s-ctl:                          # must be the host name of the node
+          ansible_host: 192.168.100.10
+    k8s_workers:
+      hosts:
+        k8s-node-01:
+          ansible_host: 192.168.100.11
+        k8s-node-02:
+          ansible_host: 192.168.100.12
+        k8s-node-03:
+          ansible_host: 192.168.100.13

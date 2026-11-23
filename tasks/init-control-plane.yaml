@@ -30,29 +30,29 @@
 
     - name: Create .kube directory
       ansible.builtin.file:
-        path: "/home/pi/.kube"
+        path: "{{ admin_home }}/.kube"
         state: directory
         mode: '0755'
 
     - name: Copy admin.conf to user's kube config
       ansible.builtin.copy:
         src: /etc/kubernetes/admin.conf
-        dest: "/home/pi/.kube/config"
+        dest: "{{ admin_home }}/.kube/config"
         remote_src: yes
-        owner: "pi"
-        group: "pi"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
         mode: '0644'
 
     - name: Check if KUBECONFIG environment variable is in .bashrc
       ansible.builtin.command: 
-        cmd: grep -q "KUBECONFIG" /home/pi/.bashrc
+        cmd: grep -q "KUBECONFIG" {{ admin_home }}/.bashrc
       register: kubeconfig_status
       changed_when: false
       failed_when: false
 
     - name: Set KUBECONFIG environment variable
       ansible.builtin.shell: 
-        cmd: echo 'export KUBECONFIG=/home/pi/.kube/config' >> /home/pi/.bashrc
+        cmd: echo 'export KUBECONFIG={{ admin_home }}/.kube/config' >> {{ admin_home }}/.bashrc
       when: kubeconfig_status.rc == 1
   when: 
   - kubeadm_init_check.rc == 1
