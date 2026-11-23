@@ -1,88 +1,95 @@
 ---
-- name: Update OS
+# Upgrade the OS and install the packages Kubernetes and Longhorn need.
+- name: Upgrade all packages
   ansible.builtin.apt:
-    # update_cache: yes
     upgrade: full
+    update_cache: true
     cache_valid_time: 3600
+  notify: Reboot node
 
-- name: Install required packages
+- name: Install the required packages
   ansible.builtin.apt:
     name:
       - curl
       - jq
-      - open-iscsi
-      - nfs-common
-      - apt-transport-https
       - wget
       - git
-      - cryptsetup-bin
       - gpg
-      - firewalld
-      # - ansible
+      - open-iscsi      # Longhorn
+      - nfs-common      # Longhorn (RWX volumes and backups)
+      - cryptsetup-bin  # Longhorn (encrypted volumes)
     state: present
-    update_cache: yes
-  when: ansible_facts.os_family == "Debian"
 
-- name: Load iscsi_tcp module
-  ansible.builtin.modprobe:
+- name: Remove packages that are no longer needed
+  ansible.builtin.apt:
+    autoremove: true
+    autoclean: true
+
+- name: Load the iSCSI module at boot (Longhorn)
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/iscsi_tcp.conf
+    content: "iscsi_tcp\n"
+    mode: "0644"
+
+- name: Load the iSCSI module now (Longhorn)
+  community.general.modprobe:
     name: iscsi_tcp
     state: present
 
-- name: Disable firewalld
-  ansible.builtin.systemd:
-    name: firewalld
-    enabled: no
-    state: stopped
-
-- name: Enable and start iscsid service for longhorn storage
-  ansible.builtin.systemd:
+- name: Enable and start iscsid (Longhorn)
+  ansible.builtin.systemd_service:
     name: iscsid
-    enabled: yes
+    enabled: true
     state: started
 
-- name: List installed packages
-  ansible.builtin.shell: apt list --installed curl jq open-iscsi nfs-common apt-transport-https ansible wget git cryptsetup-bin firewalld
-  register: installed_packages
+# --- Personal extras for the admin user (can be switched off in the inventory)
 
-- name: Display installed packages
-  ansible.builtin.debug:
-    var: installed_packages.stdout_lines
-
-- name: Copy admin.conf to user's kube config
+- name: Install the bash aliases for the admin user
   ansible.builtin.copy:
-    src: ../config/.bash_aliases
+    src: bash_aliases
     dest: "{{ admin_home }}/.bash_aliases"
     owner: "{{ admin_user }}"
     group: "{{ admin_user }}"
-    mode: '0644'
+    mode: "0644"
+  when: node_bash_aliases | default(true) | bool
 
-- name: Add custom lines to the end of .bashrc
-  ansible.builtin.lineinfile:
-    path: {{ admin_home }}/.bashrc
-    insertafter: EOF
-    line: "{{ item }}"
-  with_items:
-    - "# Custom environment variables"
-    - "# flash red led on login"
-    - "echo heartbeat | sudo tee /sys/class/leds/PWR/trigger > NULL"
-  become_user: "{{ ansible_user }}"
+- name: Blink the red power LED while the admin user is logged in
+  ansible.builtin.blockinfile:
+    path: "{{ admin_home }}/{{ item.file }}"
+    marker: "# {mark} power LED (managed by Ansible)"
+    block: "echo {{ item.trigger }} | sudo tee /sys/class/leds/PWR/trigger > /dev/null"
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    create: true
+    mode: "0644"
+  loop:
+    - { file: .bashrc, trigger: heartbeat }   # on login: blink
+    - { file: .bash_logout, trigger: none }   # on logout: off
+  loop_control:
+    label: "{{ item.file }}"
+  when: node_led_heartbeat_on_login | default(true) | bool
 
-- name: Add custom lines to the end of .bash_logout
-  ansible.builtin.lineinfile:
-    path: {{ admin_home }}/.bash_logout
-    insertafter: EOF
-    line: "{{ item }}"
-  with_items:
-    - "# Custom environment variables"
-    - "# flash red led on login"
-    - "echo none | sudo tee /sys/class/leds/PWR/trigger > NULL"
-  become_user: "{{ ansible_user }}"
+# Raspberry Pi OS has no /etc/rc.local, so a small systemd service switches
+# the LED off at boot.
+- name: Install a service that switches the power LED off at boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/pwr-led-off.service
+    content: |
+      [Unit]
+      Description=Switch the red power LED off
 
-- name: Add custom lines to the end of /etc/rc.local
-  ansible.builtin.lineinfile:
-    path: /etc/rc.local
-    insertbefore: "exit 0"
-    line: "{{ item }}"
-  with_items:
-    - "# sets rpi onboard red led OFF after reboot"
-    - "echo none | sudo tee /sys/class/leds/PWR/trigger > NULL"
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/sh -c 'echo none > /sys/class/leds/PWR/trigger'
+
+      [Install]
+      WantedBy=multi-user.target
+    mode: "0644"
+  when: node_led_heartbeat_on_login | default(true) | bool
+
+- name: Enable the power LED service
+  ansible.builtin.systemd_service:
+    name: pwr-led-off.service
+    enabled: true
+    daemon_reload: true
+  when: node_led_heartbeat_on_login | default(true) | bool
