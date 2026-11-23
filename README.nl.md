@@ -10,9 +10,12 @@ Ansible-rollen en -playbooks die een aantal Raspberry Pi 4-boards (4–8 GB RAM,
 - **MetalLB** (L2-modus), zodat `LoadBalancer`-services een IP-adres uit je lokale netwerk krijgen
 - **Longhorn** gedistribueerde block storage op de SSD's van de nodes
 
-Een tweede playbook, `update.yml`, houdt het OS van een draaiend cluster bij, één node tegelijk.
+Twee aparte playbooks onderhouden een draaiend cluster, één node tegelijk:
 
-Doel-OS: **Raspberry Pi OS Lite (64-bit), Debian 13 "Trixie"**. Bookworm (Debian 12) werkt ook nog.
+- `update.yml`: OS-updates (drainen, upgraden, herstarten, uncordonen)
+- `upgrade-kubernetes.yml`: Kubernetes en CRI-O upgraden met `kubeadm upgrade`
+
+Doel-OS: **Raspberry Pi OS Lite (64-bit), Debian 13 "Trixie"**. De control-plane-node moet Trixie draaien; worker-nodes mogen nog Bookworm (Debian 12) draaien.
 
 ## Versies
 
@@ -25,7 +28,7 @@ Alle versies staan vast in de defaults van de rollen, zodat elke installatie het
 | Canal (uit de Calico-release) | v3.32.4 | `canal_version` (`roles/canal/defaults/main.yml`) |
 | MetalLB | v0.16.2 | `metallb_version` (`roles/metallb/defaults/main.yml`) |
 | Longhorn + longhornctl | v1.12.2 | `longhorn_version` (`roles/longhorn/defaults/main.yml`) |
-| Ansible-collections | community.general 14.x, ansible.posix 2.x | `requirements.yml` |
+| Ansible-collections | community.general 14.x, ansible.posix 2.x, kubernetes.core 6.x | `requirements.yml` |
 
 ## Architectuur
 
@@ -76,39 +79,46 @@ Een SD-kaart is niet nodig: de Pi 4 start op vanaf USB. Start een Pi niet op van
 .
 ├── site.yml                  Cluster installeren (de hele installatie)
 ├── update.yml                OS-update van een draaiend cluster, één node tegelijk
+├── upgrade-kubernetes.yml    Kubernetes en CRI-O upgraden met kubeadm, één node tegelijk
 ├── poweroff.yml              Alle nodes uitzetten (workers eerst)
 ├── ansible.cfg               Ansible-instellingen (bewust geen standaard-inventory)
 ├── requirements.yml          Benodigde Ansible-collections (vaste versies)
+├── LICENSE                   MIT-licentie
 ├── inventory/
 │   └── example.yml           Voorbeeld-inventory: kopiëren en invullen
 └── roles/
     ├── k8s/                  Gedeelde defaults (versies, admin-gebruiker, paden) en controles
     │   ├── defaults/main.yml
-    │   └── tasks/            check.yml (controle inventory), wait_for_nodes.yml
+    │   └── tasks/            check.yml (controle inventory), wait_for_nodes.yml,
+    │                         drain_node, uncordon_node, wait_node_ready (gedeelde stappen)
     ├── node/                 Een node voorbereiden
     │   ├── defaults/main.yml schakelaars voor de extra's, pakketrepositories
     │   ├── handlers/main.yml "Reboot node"
     │   ├── files/bash_aliases
     │   └── tasks/            hosts_file, os, extras, cgroup_memory, swap, kernel_modules,
-    │                         kubeadm_tools, crio, verify, rolling_update (voor update.yml)
+    │                         repositories, kubeadm_tools, crio, verify,
+    │                         rolling_update (voor update.yml)
     ├── control_plane/        kubeadm init, kubectl-toegang voor de admin-gebruiker
     ├── canal/                Canal CNI
     ├── worker/               Workers joinen (token alleen als het nodig is)
     ├── metallb/              MetalLB + adrespool (templates/metallb-config.yaml.j2)
-    └── longhorn/             Preflight-check met longhornctl + Longhorn + UI-service
+    ├── longhorn/             Preflight-check met longhornctl + Longhorn + UI-service
+    └── k8s_upgrade/          kubeadm upgrade (voor upgrade-kubernetes.yml)
 ```
 
 Elke rol behalve `k8s` hangt af van `k8s` (`meta/main.yml`), zodat de gedeelde defaults overal beschikbaar zijn. Variabelen beginnen met de naam van hun rol, bijvoorbeeld `metallb_ip_range` of `node_bash_aliases`.
 
+**Hoe Ansible met het cluster praat:** Kubernetes-resources worden beheerd met de collection [`kubernetes.core`](https://docs.ansible.com/ansible/latest/collections/kubernetes/core/) (`k8s`, `k8s_info`, `k8s_drain`, `k8s_taint`), niet met `kubectl`-commando's. Deze modules draaien op de control-plane-node, met de Kubernetes Python-client (`python3-kubernetes`) die de rol `control_plane` installeert. Dat pakket is alleen op Trixie nieuw genoeg, vandaar de eis van Trixie voor de control-plane-node. Manifests worden toegepast met server-side apply.
+
 ## Wat er in één run van site.yml gebeurt
 
-1. **Controle** (alle nodes): inventory compleet, versies van Kubernetes en CRI-O passen bij elkaar, hostnaam gelijk aan de inventory, 64-bit Raspberry Pi OS.
+1. **Controle** (alle nodes): inventory compleet, versies van Kubernetes en CRI-O passen bij elkaar, een al geïnstalleerde Kubernetes heeft de versie van `k8s_version`, hostnaam gelijk aan de inventory, 64-bit Raspberry Pi OS (Trixie op de control plane).
 2. **Voorbereiden** (alle nodes, rol `node`): `/etc/hosts`, OS-upgrade, memory-cgroup, swap uit, kernelmodules, kubeadm-tools, CRI-O. Daarna een **herstart** als een wijziging dat nodig heeft, en een controle of de node klaar is (swap uit, memory-cgroup, CRI-O draait).
 3. **Cluster aanmaken** (control plane, rollen `control_plane` en `canal`): `kubeadm init`, kubectl-toegang, Canal.
 4. **Joinen** (workers, rol `worker`): er wordt alleen een join-token aangemaakt als er nog een worker moet joinen.
 5. **Add-ons** (control plane, rollen `metallb` en `longhorn`): wachten op alle nodes, MetalLB, Longhorn. Aan het einde wordt het adres van de Longhorn-UI getoond.
 
-Het playbook wacht op onderdelen met `kubectl wait` / `rollout status` in plaats van vaste pauzes.
+Het playbook wacht tot onderdelen klaar zijn (`k8s_info` met `wait`) in plaats van vaste pauzes te gebruiken.
 
 **site.yml opnieuw draaien kan veilig.** Stappen die al gedaan zijn, worden overgeslagen. Nodes die al in het cluster draaien, worden **niet** geüpgraded en **niet** herstart: alle nodes tegelijk herstarten zou het cluster platleggen. Gebruik daarvoor `update.yml` (stap 6). Een nieuwe node die je aan de inventory toevoegt, wordt geïnstalleerd en gejoind.
 
@@ -205,7 +215,35 @@ ansible-playbook -i inventory/<cluster>.yml update.yml
 4. er wordt gewacht tot de node `Ready` is,
 5. de node wordt ge-uncordond (er mogen weer pods op).
 
-Nodes zonder updates worden overgeslagen. De run stopt bij de eerste node die misgaat, dus er is hoogstens één node buiten dienst. De Kubernetes-pakketten (kubelet, kubeadm, kubectl) staan op hold en worden niet geüpgraded: Kubernetes zelf upgraden is een aparte procedure (`kubeadm upgrade`) en valt hierbuiten.
+Nodes zonder updates worden overgeslagen. De run stopt bij de eerste node die misgaat, dus er is hoogstens één node buiten dienst. De pakketten van Kubernetes en CRI-O (kubelet, kubeadm, kubectl, cri-o) staan op hold en worden hier niet geüpgraded: dat is stap 7.
+
+## Stap 7 – Kubernetes upgraden
+
+Kubernetes upgraden is een apart playbook; `site.yml` verandert nooit de versie van een draaiend cluster (het stopt met een melding als `k8s_version` afwijkt van de geïnstalleerde versie).
+
+1. Controleer of de add-ons de nieuwe Kubernetes-versie ondersteunen (compatibiliteitsinformatie van Calico, MetalLB en Longhorn). Upgrade zo nodig eerst een add-on: pas de versie aan (bijvoorbeeld `canal_version`) en draai `site.yml`, dat het nieuwe manifest toepast. Lees vooraf de upgrade-informatie van die add-on.
+2. Zet `k8s_version` **en** `k8s_crio_version` op de **volgende** minor-versie, bijvoorbeeld van `v1.36` naar `v1.37`, in je inventory of in `roles/k8s/defaults/main.yml`.
+3. Draai:
+
+   ```bash
+   ansible-playbook -i inventory/<cluster>.yml upgrade-kubernetes.yml
+   ```
+
+Wat het playbook doet:
+
+| Fase | Node | Stappen |
+|---|---|---|
+| Controle | control plane | Alle nodes `Ready`; het doel is dezelfde of de volgende minor-versie; geen node loopt meer dan één minor-versie achter. Er wordt nog niets veranderd. |
+| Control plane | control plane | Pakketrepositories naar de nieuwe versie, kubeadm upgraden, `kubeadm upgrade plan`, `kubeadm upgrade apply`. Daarna drainen, kubelet, kubectl en CRI-O upgraden, herstarten, wachten tot `Ready`, uncordonen. |
+| Workers | één tegelijk | Repositories, kubeadm, `kubeadm upgrade node`, daarna dezelfde stappen drainen → upgraden → herstarten → `Ready` → uncordonen. |
+| Resultaat | control plane | Toont de versie van elke node. |
+
+Regels:
+
+- **Eén minor-versie per run.** Van v1.36 naar v1.38 zijn twee runs: eerst v1.37, dan v1.38. Dat is een regel van Kubernetes zelf.
+- **Zelfde minor-versie** (bijvoorbeeld `v1.36` terwijl het cluster v1.36.2 draait): de nieuwste patch-release wordt geïnstalleerd.
+- **Onderbroken?** Los de oorzaak op en draai het playbook opnieuw: nodes die al geüpgraded zijn, worden overgeslagen.
+- Houd na de upgrade de nieuwe versies ook aan in `roles/k8s/defaults/main.yml` (of je inventory), zodat `site.yml` nieuwe nodes met dezelfde versie installeert.
 
 Het hele cluster uitzetten:
 
@@ -220,22 +258,29 @@ ansible-playbook -i inventory/<cluster>.yml poweroff.yml
 | `Check that the host name of the node matches the inventory` faalt | De naam in de inventory moet de hostnaam van de node zijn. Pas de inventory aan, of de hostnaam van de node. |
 | `Check the required inventory settings` faalt | `ansible_user` of `metallb_ip_range` ontbreekt in je inventory. |
 | `Check that the Kubernetes and CRI-O versions match` faalt | Geef `k8s_version` en `k8s_crio_version` dezelfde minor-versie, bijvoorbeeld allebei `v1.36`. |
+| `Check that the installed Kubernetes version matches k8s_version` faalt | `k8s_version` wijkt af van de versie die op de node draait. Gebruik voor een draaiend cluster `upgrade-kubernetes.yml` (stap 7). |
+| `Check that the control-plane node runs Raspberry Pi OS 13 (Trixie) or newer` faalt | De modules van `kubernetes.core` hebben `python3-kubernetes` 24.2 of nieuwer nodig, en dat heeft Bookworm niet. Installeer Trixie op de control-plane-node. |
+| `Check that the target is the same or the next minor version` faalt (upgrade) | Kubernetes kan maar één minor-versie tegelijk omhoog. Zet `k8s_version` en `k8s_crio_version` op de volgende minor-versie en draai het playbook één keer per minor-versie. |
 | `Check that swap is off` faalt | Op Trixie moet `/etc/rpi/swap.conf.d/90-disable-swap.conf` bestaan. Controleer met `swapon --show` en draai het playbook opnieuw. |
 | `Stop when the cluster does not exist yet` faalt | Je hebt alleen de workers gedraaid (`--limit`). Draai eerst `site.yml` voor het hele cluster. |
 | `Join the cluster` faalt, de uitvoer is verborgen | Het join-commando bevat een geheim token en wordt daarom verborgen. Draai opnieuw met `-e show_secrets=true` om de fout te zien. |
 | Een service blijft op `<pending>` voor een extern IP | MetalLB heeft geen vrij adres: controleer `metallb_ip_range` en `kubectl -n metallb-system get ipaddresspool`. |
 | `Stop when the preflight check found errors` | Lees de `error:`-lijsten in de uitvoer van de preflight-check; meestal ontbreekt een pakket of `iscsid` op een node. Waarschuwingen (`warn:`) worden getoond, maar stoppen de run niet. |
-| `update.yml` stopt bij `Drain the node` | Een pod kan niet verhuizen, vaak door een PodDisruptionBudget of een Longhorn-volume waarvan de laatste replica op deze node staat. De node blijft gecordond: los de oorzaak op en draai `update.yml` opnieuw, of `kubectl uncordon <node>`. |
+| `update.yml` of `upgrade-kubernetes.yml` stopt bij het drainen | Een pod kan niet verhuizen, vaak door een PodDisruptionBudget of een Longhorn-volume waarvan de laatste replica op deze node staat. De node blijft gecordond: los de oorzaak op en draai `update.yml` opnieuw, of `kubectl uncordon <node>`. |
 | USB-SSD valt weg | Gebruik de officiële voeding, of een adapter met eigen voeding. |
 
 ## Versies wijzigen
 
-Overschrijf de versies in je inventory, of pas ze aan in de defaults van de rollen (zie de tabel bovenaan). Houd `k8s_version` en `k8s_crio_version` op dezelfde minor-versie (het playbook controleert dit) en controleer de compatibiliteitsinformatie van Calico, MetalLB en Longhorn voor de Kubernetes-versie. `site.yml` installeert een nieuw cluster; Kubernetes upgraden op een bestaand cluster (`kubeadm upgrade`) valt hierbuiten.
+Overschrijf de versies in je inventory, of pas ze aan in de defaults van de rollen (zie de tabel bovenaan). Houd `k8s_version` en `k8s_crio_version` op dezelfde minor-versie (de playbooks controleren dit) en controleer de compatibiliteitsinformatie van Calico, MetalLB en Longhorn voor de Kubernetes-versie.
+
+- **Nieuw cluster:** `site.yml` installeert de ingestelde versies.
+- **Draaiend cluster, Kubernetes en CRI-O:** `upgrade-kubernetes.yml` (stap 7).
+- **Draaiend cluster, add-ons:** pas de versie van de add-on aan en draai `site.yml`, nadat je de upgrade-informatie van die add-on hebt gelezen.
 
 ## Roadmap
 
-- [ ] De `kubectl`-commando's vervangen door de collection `kubernetes.core` (Python Kubernetes-client)
-- [ ] Playbook om Kubernetes zelf te upgraden (`kubeadm upgrade`)
+- [x] De `kubectl`-commando's vervangen door de collection `kubernetes.core` (Python Kubernetes-client)
+- [x] Playbook om Kubernetes zelf te upgraden (`upgrade-kubernetes.yml`)
 - [x] Rollen met defaults die je in de inventory kunt overschrijven
 - [x] OS-updates node voor node (`update.yml`)
 - [x] Overbodige stappen en vaste wachttijden verwijderd

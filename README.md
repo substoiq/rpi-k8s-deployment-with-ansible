@@ -10,9 +10,12 @@ Ansible roles and playbooks that turn a set of Raspberry Pi 4 boards (4–8 GB R
 - **MetalLB** (L2 mode), so `LoadBalancer` services get an IP address from your local network
 - **Longhorn** distributed block storage on the SSDs of the nodes
 
-A second playbook, `update.yml`, keeps the OS of a running cluster up to date, one node at a time.
+Two separate playbooks maintain a running cluster, one node at a time:
 
-Target OS: **Raspberry Pi OS Lite (64-bit), Debian 13 "Trixie"**. Bookworm (Debian 12) still works.
+- `update.yml`: OS updates (drain, upgrade, reboot, uncordon)
+- `upgrade-kubernetes.yml`: upgrade Kubernetes and CRI-O with `kubeadm upgrade`
+
+Target OS: **Raspberry Pi OS Lite (64-bit), Debian 13 "Trixie"**. The control-plane node must run Trixie; worker nodes can still run Bookworm (Debian 12).
 
 ## Versions
 
@@ -25,7 +28,7 @@ All versions are pinned in the role defaults, so every install gives the same re
 | Canal (from the Calico release) | v3.32.4 | `canal_version` (`roles/canal/defaults/main.yml`) |
 | MetalLB | v0.16.2 | `metallb_version` (`roles/metallb/defaults/main.yml`) |
 | Longhorn + longhornctl | v1.12.2 | `longhorn_version` (`roles/longhorn/defaults/main.yml`) |
-| Ansible collections | community.general 14.x, ansible.posix 2.x | `requirements.yml` |
+| Ansible collections | community.general 14.x, ansible.posix 2.x, kubernetes.core 6.x | `requirements.yml` |
 
 ## Architecture
 
@@ -76,39 +79,46 @@ No SD card is needed: the Pi 4 boots from USB. If a Pi does not boot from the SS
 .
 ├── site.yml                  Install the cluster (the whole installation)
 ├── update.yml                Rolling OS update of a running cluster, one node at a time
+├── upgrade-kubernetes.yml    Upgrade Kubernetes and CRI-O with kubeadm, one node at a time
 ├── poweroff.yml              Power off all nodes (workers first)
 ├── ansible.cfg               Ansible settings (no default inventory, on purpose)
 ├── requirements.yml          Required Ansible collections (pinned)
+├── LICENSE                   MIT license
 ├── inventory/
 │   └── example.yml           Example inventory: copy it and fill it in
 └── roles/
     ├── k8s/                  Shared defaults (versions, admin user, paths) and checks
     │   ├── defaults/main.yml
-    │   └── tasks/            check.yml (inventory checks), wait_for_nodes.yml
+    │   └── tasks/            check.yml (inventory checks), wait_for_nodes.yml,
+    │                         drain_node, uncordon_node, wait_node_ready (shared steps)
     ├── node/                 Prepare a node
     │   ├── defaults/main.yml extras switches, package repositories
     │   ├── handlers/main.yml "Reboot node"
     │   ├── files/bash_aliases
     │   └── tasks/            hosts_file, os, extras, cgroup_memory, swap, kernel_modules,
-    │                         kubeadm_tools, crio, verify, rolling_update (for update.yml)
+    │                         repositories, kubeadm_tools, crio, verify,
+    │                         rolling_update (for update.yml)
     ├── control_plane/        kubeadm init, kubectl access for the admin user
     ├── canal/                Canal CNI
     ├── worker/               Join the workers (token only when needed)
     ├── metallb/              MetalLB + address pool (templates/metallb-config.yaml.j2)
-    └── longhorn/             longhornctl preflight check + Longhorn + UI service
+    ├── longhorn/             longhornctl preflight check + Longhorn + UI service
+    └── k8s_upgrade/          kubeadm upgrade (for upgrade-kubernetes.yml)
 ```
 
 Every role except `k8s` depends on `k8s` (`meta/main.yml`), so the shared defaults are available everywhere. Variables start with the name of their role, for example `metallb_ip_range` or `node_bash_aliases`.
 
+**How Ansible talks to the cluster:** Kubernetes resources are managed with the [`kubernetes.core`](https://docs.ansible.com/ansible/latest/collections/kubernetes/core/) collection (`k8s`, `k8s_info`, `k8s_drain`, `k8s_taint`), not with `kubectl` commands. These modules run on the control-plane node, with the Kubernetes Python client (`python3-kubernetes`) that the `control_plane` role installs. That package is new enough on Trixie only, hence the Trixie requirement for the control-plane node. Manifests are applied with server-side apply.
+
 ## What happens in one run of site.yml
 
-1. **Check** (all nodes): inventory complete, Kubernetes and CRI-O versions match, host name matches the inventory, 64-bit Raspberry Pi OS.
+1. **Check** (all nodes): inventory complete, Kubernetes and CRI-O versions match, an installed Kubernetes has the version of `k8s_version`, host name matches the inventory, 64-bit Raspberry Pi OS (Trixie on the control plane).
 2. **Prepare** (all nodes, role `node`): `/etc/hosts`, OS upgrade, memory cgroup, swap off, kernel modules, kubeadm tools, CRI-O. Then a **reboot** when a change needs it, and a check that the node is ready (swap off, memory cgroup, CRI-O running).
 3. **Create the cluster** (control plane, roles `control_plane` and `canal`): `kubeadm init`, kubectl access, Canal.
 4. **Join** (workers, role `worker`): a join token is created only when a worker still has to join.
 5. **Add-ons** (control plane, roles `metallb` and `longhorn`): wait for all nodes, MetalLB, Longhorn. At the end the address of the Longhorn UI is shown.
 
-The playbook waits for components with `kubectl wait` / `rollout status` instead of fixed pauses.
+The playbook waits until components are ready (`k8s_info` with `wait`) instead of using fixed pauses.
 
 **Running site.yml again is safe.** Steps that are already done are skipped. Nodes that already run in the cluster are **not** upgraded and **not** rebooted: rebooting all nodes at the same time would take the cluster down. Use `update.yml` for that (step 6). A new node that you add to the inventory is installed and joined.
 
@@ -205,7 +215,35 @@ ansible-playbook -i inventory/<cluster>.yml update.yml
 4. waits until the node is `Ready`,
 5. uncordons it (pods are allowed on it again).
 
-Nodes without updates are skipped. The run stops at the first node that fails, so at most one node is out of service. The Kubernetes packages (kubelet, kubeadm, kubectl) are on hold and are not upgraded: upgrading Kubernetes itself is a separate procedure (`kubeadm upgrade`) and is not covered.
+Nodes without updates are skipped. The run stops at the first node that fails, so at most one node is out of service. The Kubernetes and CRI-O packages (kubelet, kubeadm, kubectl, cri-o) are on hold and are not upgraded here: that is step 7.
+
+## Step 7 – Upgrade Kubernetes
+
+Upgrading Kubernetes is a separate playbook; `site.yml` never changes the version of a running cluster (it stops with a message when `k8s_version` differs from the installed version).
+
+1. Check that the add-ons support the new Kubernetes version (Calico, MetalLB, Longhorn compatibility notes). Upgrade an add-on first when needed: change its version (for example `canal_version`) and run `site.yml`, which applies the new manifest. Read the upgrade notes of the add-on before you do.
+2. Set `k8s_version` **and** `k8s_crio_version` to the **next** minor version, for example from `v1.36` to `v1.37`, in your inventory or in `roles/k8s/defaults/main.yml`.
+3. Run:
+
+   ```bash
+   ansible-playbook -i inventory/<cluster>.yml upgrade-kubernetes.yml
+   ```
+
+What the playbook does:
+
+| Phase | Node | Steps |
+|---|---|---|
+| Check | control plane | All nodes `Ready`; the target is the same or the next minor version; no node is more than one minor version behind. Nothing is changed yet. |
+| Control plane | control plane | Switch the package repositories to the new version, upgrade kubeadm, `kubeadm upgrade plan`, `kubeadm upgrade apply`. Then drain, upgrade kubelet, kubectl and CRI-O, restart, wait until `Ready`, uncordon. |
+| Workers | one at a time | Repositories, kubeadm, `kubeadm upgrade node`, then the same drain → upgrade → restart → `Ready` → uncordon steps. |
+| Result | control plane | Shows the version of every node. |
+
+Rules:
+
+- **One minor version per run.** From v1.36 to v1.38 is two runs: first v1.37, then v1.38. This is a rule of Kubernetes itself.
+- **Same minor version** (for example `v1.36` while the cluster runs v1.36.2): the newest patch release is installed.
+- **Interrupted?** Fix the cause and run the playbook again: nodes that are already upgraded are skipped.
+- After the upgrade, also keep the new versions in `roles/k8s/defaults/main.yml` (or your inventory), so `site.yml` installs the same version on new nodes.
 
 Power off the whole cluster:
 
@@ -220,22 +258,29 @@ ansible-playbook -i inventory/<cluster>.yml poweroff.yml
 | `Check that the host name of the node matches the inventory` fails | The inventory name must be the host name of the node. Change the inventory, or the host name of the node. |
 | `Check the required inventory settings` fails | `ansible_user` or `metallb_ip_range` is missing in your inventory. |
 | `Check that the Kubernetes and CRI-O versions match` fails | Give `k8s_version` and `k8s_crio_version` the same minor version, for example both `v1.36`. |
+| `Check that the installed Kubernetes version matches k8s_version` fails | `k8s_version` differs from the version that runs on the node. To change the version of a running cluster, use `upgrade-kubernetes.yml` (step 7). |
+| `Check that the control-plane node runs Raspberry Pi OS 13 (Trixie) or newer` fails | The `kubernetes.core` modules need `python3-kubernetes` 24.2 or newer, which Bookworm does not have. Install Trixie on the control-plane node. |
+| `Check that the target is the same or the next minor version` fails (upgrade) | Kubernetes can only be upgraded one minor version at a time. Set `k8s_version` and `k8s_crio_version` to the next minor version and run the playbook once per minor version. |
 | `Check that swap is off` fails | On Trixie `/etc/rpi/swap.conf.d/90-disable-swap.conf` must exist. Check with `swapon --show` and run the playbook again. |
 | `Stop when the cluster does not exist yet` fails | You ran the workers only (`--limit`). Run `site.yml` for the whole cluster first. |
 | `Join the cluster` fails, output is censored | The join command contains a secret token and is hidden. Run again with `-e show_secrets=true` to see the error. |
 | A service stays `<pending>` for an external IP | MetalLB has no free address: check `metallb_ip_range` and `kubectl -n metallb-system get ipaddresspool`. |
 | `Stop when the preflight check found errors` | Read the `error:` lists in the output of the preflight check; usually a package or `iscsid` is missing on a node. Warnings (`warn:`) are shown but do not stop the run. |
-| `update.yml` stops at `Drain the node` | A pod cannot be moved, often because of a PodDisruptionBudget or a Longhorn volume with its last replica on this node. The node stays cordoned: fix the cause and run `update.yml` again, or `kubectl uncordon <node>`. |
+| `update.yml` or `upgrade-kubernetes.yml` stops at the drain step | A pod cannot be moved, often because of a PodDisruptionBudget or a Longhorn volume with its last replica on this node. The node stays cordoned: fix the cause and run `update.yml` again, or `kubectl uncordon <node>`. |
 | USB SSD disconnects | Use the official power supply, or an adapter with its own power. |
 
 ## Changing versions
 
-Override the versions in your inventory, or change them in the role defaults (see the table at the top). Keep `k8s_version` and `k8s_crio_version` at the same minor version (the playbook checks this) and check the compatibility notes of Calico, MetalLB and Longhorn for the Kubernetes version. `site.yml` installs a new cluster; upgrading Kubernetes on an existing cluster (`kubeadm upgrade`) is not covered.
+Override the versions in your inventory, or change them in the role defaults (see the table at the top). Keep `k8s_version` and `k8s_crio_version` at the same minor version (the playbooks check this) and check the compatibility notes of Calico, MetalLB and Longhorn for the Kubernetes version.
+
+- **New cluster:** `site.yml` installs the versions that are set.
+- **Running cluster, Kubernetes and CRI-O:** `upgrade-kubernetes.yml` (step 7).
+- **Running cluster, add-ons:** change the add-on version and run `site.yml`, after reading the upgrade notes of that add-on.
 
 ## Roadmap
 
-- [ ] Replace the `kubectl` commands with the `kubernetes.core` collection (Python Kubernetes client)
-- [ ] Playbook for upgrading Kubernetes itself (`kubeadm upgrade`)
+- [x] Replace the `kubectl` commands with the `kubernetes.core` collection (Python Kubernetes client)
+- [x] Playbook for upgrading Kubernetes itself (`upgrade-kubernetes.yml`)
 - [x] Roles with defaults that can be overridden in the inventory
 - [x] Rolling OS updates (`update.yml`)
 - [x] Remove unnecessary steps and fixed waiting times
