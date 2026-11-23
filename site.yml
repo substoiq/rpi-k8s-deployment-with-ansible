@@ -48,8 +48,6 @@
       ansible.builtin.import_tasks: tasks/init-control-plane.yml
     - name: Install the Canal CNI
       ansible.builtin.import_tasks: tasks/install-canal-cni.yml
-    - name: Create the join command for the workers
-      ansible.builtin.import_tasks: tasks/create-join-command.yml
 
 - name: Join the worker nodes
   hosts: k8s_workers

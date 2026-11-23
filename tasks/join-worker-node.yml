@@ -1,6 +1,24 @@
 ---
-# Join this worker node to the cluster with the command created on the
-# control-plane node. Skipped when the node has already joined.
+# Join the worker nodes to the cluster. A join token is only created when at
+# least one worker still has to join; it is valid for one hour and only kept
+# in memory. Run with -e show_secrets=true to see it in the output.
+- name: Check whether this worker has already joined
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: worker_kubelet_conf
+
+- name: Create a join command on the control-plane node
+  ansible.builtin.command: kubeadm token create --ttl 1h --print-join-command
+  delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+  run_once: true
+  register: join_command_result
+  changed_when: true
+  no_log: "{{ not (show_secrets | default(false) | bool) }}"
+  when: >-
+    ansible_play_hosts
+    | map('extract', hostvars, ['worker_kubelet_conf', 'stat', 'exists'])
+    | reject | list | length > 0
+
 - name: Enable kubelet
   ansible.builtin.systemd_service:
     name: kubelet
@@ -8,6 +26,7 @@
 
 - name: Join the cluster
   ansible.builtin.command:
-    cmd: "{{ hostvars[groups['k8s_control_plane'][0]]['kubeadm_join_command'] }}"
-    creates: /etc/kubernetes/kubelet.conf
+    cmd: "{{ join_command_result.stdout }}"
+  when: not worker_kubelet_conf.stat.exists
+  changed_when: true
   no_log: "{{ not (show_secrets | default(false) | bool) }}"
