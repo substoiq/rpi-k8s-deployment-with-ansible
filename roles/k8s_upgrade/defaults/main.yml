@@ -1,0 +1,7 @@
+---
+# Packages that are upgraded on every node after kubeadm. They are on hold
+# the rest of the time, so update.yml never upgrades them by accident.
+k8s_upgrade_node_packages:
+  - kubelet
+  - kubectl
+  - cri-o

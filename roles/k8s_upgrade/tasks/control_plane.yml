@@ -1,0 +1,28 @@
+---
+# Upgrade the control-plane node: kubeadm, then the control-plane components
+# (kubeadm upgrade apply), then kubelet, kubectl and CRI-O.
+- name: Upgrade kubeadm
+  ansible.builtin.import_tasks: kubeadm.yml
+
+- name: Get the version of the control plane
+  kubernetes.core.k8s_cluster_info:
+  register: k8s_upgrade_cluster_info
+
+- name: Upgrade the control-plane components
+  when: k8s_upgrade_cluster_info.version.server.kubernetes.gitVersion != k8s_upgrade_kubeadm_version
+  block:
+    - name: Show the upgrade plan
+      ansible.builtin.command: kubeadm upgrade plan {{ k8s_upgrade_kubeadm_version }}
+      register: k8s_upgrade_plan
+      changed_when: false
+
+    - name: Print the upgrade plan
+      ansible.builtin.debug:
+        msg: "{{ k8s_upgrade_plan.stdout_lines }}"
+
+    - name: Upgrade the control plane to {{ k8s_upgrade_kubeadm_version }}
+      ansible.builtin.command: kubeadm upgrade apply {{ k8s_upgrade_kubeadm_version }} --yes
+      changed_when: true
+
+- name: Upgrade kubelet, kubectl and CRI-O
+  ansible.builtin.import_tasks: node_packages.yml

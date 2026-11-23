@@ -1,0 +1,13 @@
+---
+# Upgrade a worker node: kubeadm, then the local kubelet configuration
+# (kubeadm upgrade node), then kubelet, kubectl and CRI-O.
+- name: Upgrade kubeadm
+  ansible.builtin.import_tasks: kubeadm.yml
+
+- name: Upgrade the kubelet configuration of this node
+  ansible.builtin.command: kubeadm upgrade node
+  when: k8s_upgrade_kubelet_version != k8s_upgrade_kubeadm_version
+  changed_when: true
+
+- name: Upgrade kubelet, kubectl and CRI-O
+  ansible.builtin.import_tasks: node_packages.yml

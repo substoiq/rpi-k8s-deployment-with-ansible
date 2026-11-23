@@ -1,0 +1,50 @@
+---
+# Upgrade kubelet, kubectl and CRI-O on this node: drain, upgrade, restart,
+# wait until Ready, uncordon. Skipped when the kubelet already runs the
+# kubeadm version.
+- name: Upgrade kubelet, kubectl and CRI-O
+  when: k8s_upgrade_kubelet_version != k8s_upgrade_kubeadm_version
+  block:
+    - name: Drain the node
+      ansible.builtin.include_role:
+        name: k8s
+        tasks_from: drain_node
+
+    - name: Release the hold on the packages
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: install
+      loop: "{{ k8s_upgrade_node_packages }}"
+
+    - name: Upgrade the packages to the newest release of {{ k8s_version }}
+      ansible.builtin.apt:
+        name: "{{ k8s_upgrade_node_packages }}"
+        state: latest   # noqa package-latest -- the newest patch release of the target minor version is wanted here
+
+    - name: Hold the packages again
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: hold
+      loop: "{{ k8s_upgrade_node_packages }}"
+
+    - name: Restart CRI-O
+      ansible.builtin.systemd_service:
+        name: crio
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart kubelet
+      ansible.builtin.systemd_service:
+        name: kubelet
+        state: restarted
+        daemon_reload: true
+
+    - name: Wait until the node is Ready
+      ansible.builtin.include_role:
+        name: k8s
+        tasks_from: wait_node_ready
+
+    - name: Uncordon the node
+      ansible.builtin.include_role:
+        name: k8s
+        tasks_from: uncordon_node

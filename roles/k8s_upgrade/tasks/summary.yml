@@ -1,0 +1,17 @@
+---
+- name: Wait until all nodes are Ready
+  ansible.builtin.import_role:
+    name: k8s
+    tasks_from: wait_for_nodes
+
+- name: Get the versions of the nodes
+  kubernetes.core.k8s_info:
+    kind: Node
+  register: k8s_upgrade_result
+
+- name: Show the versions of the nodes
+  ansible.builtin.debug:
+    msg: >-
+      {{ k8s_upgrade_result.resources | map(attribute='metadata.name')
+         | zip(k8s_upgrade_result.resources | map(attribute='status.nodeInfo.kubeletVersion'))
+         | map('join', ': ') | list }}
