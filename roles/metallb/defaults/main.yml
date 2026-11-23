@@ -1,0 +1,5 @@
+---
+metallb_version: "v0.16.2"
+# Address pool for LoadBalancer services. Required: set it in the inventory
+# (the k8s role stops with a clear message while it is empty).
+metallb_ip_range: ""

@@ -2,17 +2,17 @@
 # The CRI-O container runtime from the official CRI-O repository
 # (download.opensuse.org, project isv:cri-o). The old devel:kubic repository
 # is deprecated and has no packages for Debian 13 (Trixie).
-# The CRI-O minor version (crio_version) must match k8s_version.
+# The CRI-O minor version (k8s_crio_version) must match k8s_version.
 - name: Download the signing key of the CRI-O repository
   ansible.builtin.get_url:
-    url: "{{ crio_repo_url }}Release.key"
-    dest: "{{ apt_keyrings_dir }}/cri-o.asc"
+    url: "{{ node_crio_repo_url }}Release.key"
+    dest: "{{ node_apt_keyrings_dir }}/cri-o.asc"
     mode: "0644"
 
 - name: Add the CRI-O repository
   ansible.builtin.copy:
     dest: /etc/apt/sources.list.d/cri-o.list
-    content: "deb [signed-by={{ apt_keyrings_dir }}/cri-o.asc] {{ crio_repo_url }} /\n"
+    content: "deb [signed-by={{ node_apt_keyrings_dir }}/cri-o.asc] {{ node_crio_repo_url }} /\n"
     mode: "0644"
 
 # cri-o-runc no longer exists: the cri-o package ships its own OCI runtime.

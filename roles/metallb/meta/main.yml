@@ -1,0 +1,4 @@
+---
+# Install MetalLB in L2 mode with an address pool from the inventory.
+dependencies:
+  - role: k8s   # shared defaults

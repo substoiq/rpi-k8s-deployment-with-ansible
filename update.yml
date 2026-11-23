@@ -10,7 +10,9 @@
   any_errors_fatal: true
   tasks:
     - name: Update the node
-      ansible.builtin.import_tasks: tasks/rolling-update.yml
+      ansible.builtin.import_role:
+        name: node
+        tasks_from: rolling_update
 
 - name: Update the control-plane node
   hosts: k8s_control_plane
@@ -18,4 +20,6 @@
   any_errors_fatal: true
   tasks:
     - name: Update the node
-      ansible.builtin.import_tasks: tasks/rolling-update.yml
+      ansible.builtin.import_role:
+        name: node
+        tasks_from: rolling_update

@@ -1,16 +1,16 @@
 ---
 # kubeadm, kubelet and kubectl from the official repository pkgs.k8s.io.
-# The version comes from k8s_version in group_vars/all.yml.
+# The version comes from k8s_version (roles/k8s/defaults/main.yml).
 - name: Create the apt keyrings directory
   ansible.builtin.file:
-    path: "{{ apt_keyrings_dir }}"
+    path: "{{ node_apt_keyrings_dir }}"
     state: directory
     mode: "0755"
 
 - name: Download the signing key of the Kubernetes repository
   ansible.builtin.get_url:
-    url: "{{ k8s_repo_url }}Release.key"
-    dest: "{{ apt_keyrings_dir }}/kubernetes.asc"
+    url: "{{ node_kubernetes_repo_url }}Release.key"
+    dest: "{{ node_apt_keyrings_dir }}/kubernetes.asc"
     mode: "0644"
 
 # The repository line is written as a whole file, so changing k8s_version
@@ -18,7 +18,7 @@
 - name: Add the Kubernetes repository
   ansible.builtin.copy:
     dest: /etc/apt/sources.list.d/kubernetes.list
-    content: "deb [signed-by={{ apt_keyrings_dir }}/kubernetes.asc] {{ k8s_repo_url }} /\n"
+    content: "deb [signed-by={{ node_apt_keyrings_dir }}/kubernetes.asc] {{ node_kubernetes_repo_url }} /\n"
     mode: "0644"
 
 - name: Install kubeadm, kubelet and kubectl

@@ -1,0 +1,4 @@
+---
+# Install the Canal CNI (Calico network policy + Flannel networking).
+dependencies:
+  - role: k8s   # shared defaults

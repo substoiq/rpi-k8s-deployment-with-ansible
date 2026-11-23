@@ -1,0 +1,24 @@
+---
+# Shared defaults: every other role depends on this role (see meta/main.yml).
+# Every value can be overridden in your inventory: role defaults have the
+# lowest priority in Ansible. Settings for YOUR cluster (user name, host
+# names, IP addresses, MetalLB range) belong in the inventory anyway, see
+# inventory/example.yml.
+
+# --- Versions ---------------------------------------------------------------
+# The Kubernetes and CRI-O minor versions must always be equal
+# (checked by tasks/check.yml).
+k8s_version: "v1.36"
+k8s_crio_version: "v1.36"
+
+# --- Cluster ----------------------------------------------------------------
+k8s_pod_network_cidr: "10.244.0.0/16"   # default network of Canal
+
+# --- Admin user on the nodes --------------------------------------------------
+# The user that gets kubectl access (~/.kube/config) and the optional extras.
+k8s_admin_user: "{{ ansible_user }}"
+k8s_admin_home: "/home/{{ k8s_admin_user }}"
+
+# --- Paths ------------------------------------------------------------------
+k8s_kubeconfig_admin: /etc/kubernetes/admin.conf
+k8s_addons_dir: /etc/kubernetes/addons   # generated add-on manifests

@@ -1,0 +1,7 @@
+---
+# kube-proxy does not reload its configuration by itself.
+- name: Restart kube-proxy
+  ansible.builtin.command: kubectl -n kube-system rollout restart daemonset/kube-proxy
+  environment:
+    KUBECONFIG: "{{ k8s_kubeconfig_admin }}"
+  changed_when: true

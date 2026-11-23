@@ -1,0 +1,52 @@
+---
+# Optional personal extras for the admin user. Off by default; switch them on
+# in the inventory with node_bash_aliases / node_led_heartbeat_on_login.
+- name: Install the bash aliases for the admin user
+  ansible.builtin.copy:
+    src: bash_aliases
+    dest: "{{ k8s_admin_home }}/.bash_aliases"
+    owner: "{{ k8s_admin_user }}"
+    group: "{{ k8s_admin_user }}"
+    mode: "0644"
+  when: node_bash_aliases | bool
+
+- name: Blink the red power LED while the admin user is logged in
+  ansible.builtin.blockinfile:
+    path: "{{ k8s_admin_home }}/{{ item.file }}"
+    marker: "# {mark} power LED (managed by Ansible)"
+    block: "echo {{ item.trigger }} | sudo tee /sys/class/leds/PWR/trigger > /dev/null"
+    owner: "{{ k8s_admin_user }}"
+    group: "{{ k8s_admin_user }}"
+    create: true
+    mode: "0644"
+  loop:
+    - { file: .bashrc, trigger: heartbeat }   # on login: blink
+    - { file: .bash_logout, trigger: none }   # on logout: off
+  loop_control:
+    label: "{{ item.file }}"
+  when: node_led_heartbeat_on_login | bool
+
+# Raspberry Pi OS has no /etc/rc.local, so a small systemd service switches
+# the LED off at boot.
+- name: Install a service that switches the power LED off at boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/pwr-led-off.service
+    content: |
+      [Unit]
+      Description=Switch the red power LED off
+
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/sh -c 'echo none > /sys/class/leds/PWR/trigger'
+
+      [Install]
+      WantedBy=multi-user.target
+    mode: "0644"
+  when: node_led_heartbeat_on_login | bool
+
+- name: Enable the power LED service
+  ansible.builtin.systemd_service:
+    name: pwr-led-off.service
+    enabled: true
+    daemon_reload: true
+  when: node_led_heartbeat_on_login | bool

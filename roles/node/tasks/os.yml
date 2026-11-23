@@ -1,0 +1,53 @@
+---
+# Upgrade the OS and install the packages Kubernetes and Longhorn need.
+- name: Check whether this node already runs in a cluster
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: node_kubelet_conf
+
+# Only a new node is upgraded and rebooted here. A node that already runs in
+# the cluster is left alone: rebooting all nodes at the same time would take
+# the whole cluster down. Use update.yml for those nodes: it drains, upgrades
+# and reboots them one by one.
+- name: Upgrade all packages (new nodes only)
+  ansible.builtin.apt:
+    upgrade: full
+    update_cache: true
+    cache_valid_time: 3600
+  when: not node_kubelet_conf.stat.exists
+  notify: Reboot node
+
+- name: Install the required packages
+  ansible.builtin.apt:
+    name:
+      - curl
+      - jq
+      - wget
+      - git
+      - gpg
+      - open-iscsi      # Longhorn
+      - nfs-common      # Longhorn (RWX volumes and backups)
+      - cryptsetup-bin  # Longhorn (encrypted volumes)
+    state: present
+
+- name: Remove packages that are no longer needed
+  ansible.builtin.apt:
+    autoremove: true
+    autoclean: true
+
+- name: Load the iSCSI module at boot (Longhorn)
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/iscsi_tcp.conf
+    content: "iscsi_tcp\n"
+    mode: "0644"
+
+- name: Load the iSCSI module now (Longhorn)
+  community.general.modprobe:
+    name: iscsi_tcp
+    state: present
+
+- name: Enable and start iscsid (Longhorn)
+  ansible.builtin.systemd_service:
+    name: iscsid
+    enabled: true
+    state: started

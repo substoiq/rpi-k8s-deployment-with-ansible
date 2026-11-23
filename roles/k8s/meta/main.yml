@@ -1,0 +1,3 @@
+---
+# Shared defaults and checks for the Kubernetes cluster.
+dependencies: []

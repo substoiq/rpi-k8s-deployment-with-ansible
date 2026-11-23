@@ -1,0 +1,4 @@
+---
+# Prepare a Raspberry Pi node: OS, swap, cgroup, kernel modules, kubeadm tools, CRI-O.
+dependencies:
+  - role: k8s   # shared defaults

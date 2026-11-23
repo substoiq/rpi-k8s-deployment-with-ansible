@@ -15,6 +15,13 @@
     fail_msg: "Set ansible_user and metallb_ip_range in your inventory file (see inventory/example.yml)."
     quiet: true
 
+- name: Check that the Kubernetes and CRI-O versions match
+  ansible.builtin.assert:
+    that: k8s_version.split('.')[:2] == k8s_crio_version.split('.')[:2]
+    fail_msg: "k8s_version ({{ k8s_version }}) and k8s_crio_version ({{ k8s_crio_version }}) must have the same minor version."
+    quiet: true
+  run_once: true
+
 - name: Check that the host name of the node matches the inventory
   ansible.builtin.assert:
     that: ansible_facts['hostname'] == inventory_hostname

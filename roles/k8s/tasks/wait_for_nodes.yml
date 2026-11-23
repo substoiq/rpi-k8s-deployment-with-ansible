@@ -2,8 +2,8 @@
 # Wait until every node of the inventory is registered and Ready.
 - name: Wait until all nodes are registered in the cluster
   ansible.builtin.command: kubectl get nodes --no-headers -o name
-  register: cluster_nodes
-  until: cluster_nodes.stdout_lines | length >= groups['k8s_cluster'] | length
+  register: k8s_cluster_nodes
+  until: k8s_cluster_nodes.stdout_lines | length >= groups['k8s_cluster'] | length
   retries: 60
   delay: 10
   changed_when: false

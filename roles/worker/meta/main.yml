@@ -1,0 +1,4 @@
+---
+# Join a worker node to the cluster.
+dependencies:
+  - role: k8s   # shared defaults

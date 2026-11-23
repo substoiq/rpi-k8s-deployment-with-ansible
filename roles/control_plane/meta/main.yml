@@ -1,0 +1,4 @@
+---
+# Create the cluster with kubeadm init and give the admin user kubectl access.
+dependencies:
+  - role: k8s   # shared defaults

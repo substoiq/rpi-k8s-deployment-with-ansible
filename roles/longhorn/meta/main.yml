@@ -1,0 +1,4 @@
+---
+# Install Longhorn storage after a longhornctl preflight check.
+dependencies:
+  - role: k8s   # shared defaults

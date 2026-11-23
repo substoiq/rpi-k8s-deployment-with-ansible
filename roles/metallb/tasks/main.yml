@@ -6,27 +6,21 @@
 # iptables mode by default, so normally these steps change nothing.
 - name: Read the kube-proxy configuration
   ansible.builtin.command: kubectl -n kube-system get configmap kube-proxy -o 'jsonpath={.data.config\.conf}'
-  register: kube_proxy_config
+  register: metallb_kube_proxy_config
   changed_when: false
 
-- name: Enable strictARP in kube-proxy (IPVS mode only)
-  when: (kube_proxy_config.stdout | from_yaml).mode | default('') == 'ipvs'
-  block:
-    - name: Set strictARP to true
-      ansible.builtin.shell: |
-        set -o pipefail
-        kubectl get configmap kube-proxy -n kube-system -o yaml \
-          | sed -e "s/strictARP: false/strictARP: true/" \
-          | kubectl apply -f - -n kube-system
-      args:
-        executable: /bin/bash
-      register: strict_arp
-      changed_when: strict_arp.stdout is search('configured')
-
-    - name: Restart kube-proxy to load the new setting
-      ansible.builtin.command: kubectl -n kube-system rollout restart daemonset/kube-proxy
-      when: strict_arp is changed
-      changed_when: true
+- name: Set strictARP to true in kube-proxy (IPVS mode only)
+  ansible.builtin.shell: |
+    set -o pipefail
+    kubectl get configmap kube-proxy -n kube-system -o yaml \
+      | sed -e "s/strictARP: false/strictARP: true/" \
+      | kubectl apply -f - -n kube-system
+  args:
+    executable: /bin/bash
+  register: metallb_strict_arp
+  changed_when: metallb_strict_arp.stdout is search('configured')
+  when: (metallb_kube_proxy_config.stdout | from_yaml).mode | default('') == 'ipvs'
+  notify: Restart kube-proxy
 
 - name: Install MetalLB
   ansible.builtin.command: >-

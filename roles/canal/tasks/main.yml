@@ -1,9 +1,9 @@
 ---
 # Canal = Calico network policy + Flannel networking.
-# The manifest comes from the pinned Calico release (calico_version).
+# The manifest comes from the pinned Calico release (canal_version).
 - name: Install the Canal CNI
   ansible.builtin.command: >-
-    kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/{{ calico_version }}/manifests/canal.yaml
+    kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/{{ canal_version }}/manifests/canal.yaml
   register: canal_apply
   changed_when: canal_apply.stdout is search('created|configured')
 

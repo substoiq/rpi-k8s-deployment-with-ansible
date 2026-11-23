@@ -4,11 +4,11 @@
 # uses the official Longhorn CLI, longhornctl, of the same version.
 - name: Download longhornctl
   ansible.builtin.get_url:
-    url: "https://github.com/longhorn/cli/releases/download/{{ longhorn_version }}/longhornctl-linux-{{ longhornctl_arch }}"
+    url: "https://github.com/longhorn/cli/releases/download/{{ longhorn_version }}/longhornctl-linux-{{ longhorn_cli_arch }}"
     dest: "/usr/local/bin/longhornctl-{{ longhorn_version }}"
     mode: "0755"
   vars:
-    longhornctl_arch: "{{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}"
+    longhorn_cli_arch: "{{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}"
 
 - name: Make longhornctl point to this version
   ansible.builtin.file:
@@ -22,7 +22,7 @@
 # Only errors stop the installation; warnings (for example about multipathd)
 # are shown but are often harmless.
 - name: Run the Longhorn preflight check on all nodes
-  ansible.builtin.command: /usr/local/bin/longhornctl --kubeconfig {{ kubeconfig_admin }} check preflight
+  ansible.builtin.command: /usr/local/bin/longhornctl --kubeconfig {{ k8s_kubeconfig_admin }} check preflight
   register: longhorn_preflight
   changed_when: false
 

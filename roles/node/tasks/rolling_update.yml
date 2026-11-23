@@ -6,19 +6,26 @@
   ansible.builtin.apt:
     update_cache: true
 
-- name: List the packages that can be upgraded
-  ansible.builtin.command: apt-get --simulate full-upgrade
-  register: apt_simulate
-  changed_when: false
+# check_mode only simulates the upgrade: "changed" means there are updates.
+# (The cache is refreshed in the task above: check_mode would skip that.)
+- name: Check whether packages can be upgraded
+  ansible.builtin.apt:
+    upgrade: full
+  check_mode: true
+  register: node_upgrade_check
 
-- name: Show the number of packages to upgrade
+- name: Remember whether this node has updates
+  ansible.builtin.set_fact:
+    node_has_updates: "{{ node_upgrade_check is changed }}"
+
+- name: Show whether this node will be updated
   ansible.builtin.debug:
-    msg: "{{ apt_simulate.stdout_lines | select('match', '^Inst ') | list | length }} package(s) to upgrade"
+    msg: "{{ 'Updates available: the node will be drained, upgraded and rebooted.' if node_has_updates else 'No updates: the node is skipped.' }}"
 
 - name: Drain, upgrade, reboot and uncordon the node
-  when: apt_simulate.stdout_lines | select('match', '^Inst ') | list | length > 0
+  when: node_has_updates | bool
   environment:
-    KUBECONFIG: "{{ kubeconfig_admin }}"
+    KUBECONFIG: "{{ k8s_kubeconfig_admin }}"
   block:
     - name: Drain the node (move its pods to the other nodes)
       ansible.builtin.command: >-
