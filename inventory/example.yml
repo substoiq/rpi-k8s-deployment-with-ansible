@@ -20,8 +20,8 @@ k8s_cluster:
     # k8s_admin_user: pi-admin            # user that gets kubectl access (default: ansible_user)
     # control_plane_ip: ""                # API server address (default: address of the default route)
     # control_plane_schedulable: true     # also run normal workloads on the control-plane node
-    # node_bash_aliases: true             # install files/bash_aliases for the admin user
-    # node_led_heartbeat_on_login: true   # blink the red power LED while the admin user is logged in
+    # node_bash_aliases: false            # install files/bash_aliases for the admin user
+    # node_led_heartbeat_on_login: false  # blink the red power LED while the admin user is logged in
   children:
     k8s_control_plane:
       hosts:

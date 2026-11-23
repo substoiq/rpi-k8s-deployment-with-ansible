@@ -52,7 +52,8 @@
     enabled: true
     state: started
 
-# --- Personal extras for the admin user (can be switched off in the inventory)
+# --- Optional personal extras for the admin user (off by default, switch them
+# --- on in the inventory with node_bash_aliases / node_led_heartbeat_on_login)
 
 - name: Install the bash aliases for the admin user
   ansible.builtin.copy:
@@ -61,7 +62,7 @@
     owner: "{{ admin_user }}"
     group: "{{ admin_user }}"
     mode: "0644"
-  when: node_bash_aliases | default(true) | bool
+  when: node_bash_aliases | default(false) | bool
 
 - name: Blink the red power LED while the admin user is logged in
   ansible.builtin.blockinfile:
@@ -77,7 +78,7 @@
     - { file: .bash_logout, trigger: none }   # on logout: off
   loop_control:
     label: "{{ item.file }}"
-  when: node_led_heartbeat_on_login | default(true) | bool
+  when: node_led_heartbeat_on_login | default(false) | bool
 
 # Raspberry Pi OS has no /etc/rc.local, so a small systemd service switches
 # the LED off at boot.
@@ -95,11 +96,11 @@
       [Install]
       WantedBy=multi-user.target
     mode: "0644"
-  when: node_led_heartbeat_on_login | default(true) | bool
+  when: node_led_heartbeat_on_login | default(false) | bool
 
 - name: Enable the power LED service
   ansible.builtin.systemd_service:
     name: pwr-led-off.service
     enabled: true
     daemon_reload: true
-  when: node_led_heartbeat_on_login | default(true) | bool
+  when: node_led_heartbeat_on_login | default(false) | bool
