@@ -1,86 +1,63 @@
 ---
-- name: Check if br_netfilter module is loaded
-  ansible.builtin.shell:
-    cmd: lsmod | grep br_netfilter
-  register: br_netfilter_status
-  ignore_errors: true
+# Create the cluster with kubeadm init and give the admin user kubectl access.
+# kubeadm init runs only once: it is skipped when admin.conf already exists.
+- name: Determine the API server address
+  ansible.builtin.set_fact:
+    api_server_ip: "{{ (control_plane_ip | default('')) or ansible_facts['default_ipv4']['address'] }}"
 
-- name: Check if kubeadm init has already been run
+- name: Show the API server address
+  ansible.builtin.debug:
+    msg: "API server address: {{ api_server_ip }}:{{ control_plane_port }}"
+
+- name: Enable kubelet
+  ansible.builtin.systemd_service:
+    name: kubelet
+    enabled: true
+
+- name: Pull the control-plane images
   ansible.builtin.command:
-    cmd: test -f /etc/kubernetes/admin.conf
-  register: kubeadm_init_check
-  ignore_errors: true
-  failed_when: kubeadm_init_check.rc != 0 and kubeadm_init_check.rc != 1
+    cmd: kubeadm config images pull
+    creates: "{{ kubeconfig_admin }}"
+
+- name: Initialise the control plane
+  ansible.builtin.command:
+    cmd: >-
+      kubeadm init
+      --pod-network-cidr={{ pod_network_cidr }}
+      --apiserver-advertise-address={{ api_server_ip }}
+      --apiserver-bind-port={{ control_plane_port }}
+    creates: "{{ kubeconfig_admin }}"
+
+- name: Wait until the API server answers
+  ansible.builtin.command: kubectl get --raw=/readyz
+  register: api_readyz
+  until: api_readyz.rc == 0
+  retries: 60
+  delay: 5
   changed_when: false
 
-- name: Initialize Kubernetes control-plane node
-  block:
-    - name: Enable kubelet service
-      ansible.builtin.systemd:
-        name: kubelet
-        enabled: yes
+- name: Create the .kube directory of the admin user
+  ansible.builtin.file:
+    path: "{{ admin_home }}/.kube"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0750"
 
-    - name: Pull kubeadm images
-      ansible.builtin.command:
-        cmd: kubeadm config images pull
+# admin.conf gives full control over the cluster: only the admin user may read it.
+- name: Give the admin user kubectl access
+  ansible.builtin.copy:
+    src: "{{ kubeconfig_admin }}"
+    dest: "{{ admin_home }}/.kube/config"
+    remote_src: true
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0600"
 
-    - name: Initialize Kubernetes master node
-      ansible.builtin.command:
-        cmd: kubeadm init --pod-network-cidr=10.244.0.0/16
-
-    - name: Create .kube directory
-      ansible.builtin.file:
-        path: "{{ admin_home }}/.kube"
-        state: directory
-        mode: '0755'
-
-    - name: Copy admin.conf to user's kube config
-      ansible.builtin.copy:
-        src: /etc/kubernetes/admin.conf
-        dest: "{{ admin_home }}/.kube/config"
-        remote_src: yes
-        owner: "{{ admin_user }}"
-        group: "{{ admin_user }}"
-        mode: '0644'
-
-    - name: Check if KUBECONFIG environment variable is in .bashrc
-      ansible.builtin.command: 
-        cmd: grep -q "KUBECONFIG" {{ admin_home }}/.bashrc
-      register: kubeconfig_status
-      changed_when: false
-      failed_when: false
-
-    - name: Set KUBECONFIG environment variable
-      ansible.builtin.shell: 
-        cmd: echo 'export KUBECONFIG={{ admin_home }}/.kube/config' >> {{ admin_home }}/.bashrc
-      when: kubeconfig_status.rc == 1
-  when: 
-  - kubeadm_init_check.rc == 1
-  - br_netfilter_status.rc == 0
-
-- name: STEP 8.15 tainted control-plane node for running pods
-  block:
-    - name: Check if control-plane taint exists
-      ansible.builtin.command:
-        cmd: kubectl get node {{ ansible_facts['hostname'] }} -o jsonpath='{.spec.taints}'
-      register: taints_output
-      environment:
-        KUBECONFIG: "{{ kubeconfig_path }}"
-
-    - name: Remove control-plane taint if it exists
-      ansible.builtin.command:
-        cmd: kubectl taint nodes {{ ansible_facts['hostname'] }} node-role.kubernetes.io/control-plane-
-      environment:
-        KUBECONFIG: "{{ kubeconfig_path }}"
-      when: "'node-role.kubernetes.io/control-plane' in taints_output.stdout"
-
-- name: STEP 8.12 Check kubectl status of nodes and pods
+- name: Allow normal workloads on the control-plane node
   ansible.builtin.command:
-    cmd: kubectl cluster-info | grep "Kubernetes"
-  environment:
-    KUBECONFIG: "{{ kubeconfig_path }}"
-  register: kubectl_status
-
-- name: STEP 8.13 Display kubectl status
-  ansible.builtin.debug:
-    msg: "{{ kubectl_status.stdout_lines[0] }}"
+    cmd: kubectl taint nodes {{ ansible_facts['hostname'] }} node-role.kubernetes.io/control-plane-
+  register: untaint
+  changed_when: "'untainted' in untaint.stdout"
+  failed_when: untaint.rc != 0 and 'not found' not in untaint.stderr
+  when: control_plane_schedulable | default(true) | bool
