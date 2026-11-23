@@ -1,30 +1,20 @@
 ---
-- name: Get the latest release tag for Calico
-  ansible.builtin.uri:
-    url: "{{ api_url_cni }}"
-    return_content: yes
-  register: api_response
+# Canal = Calico network policy + Flannel networking.
+# The manifest comes from the pinned Calico release (calico_version).
+- name: Install the Canal CNI
+  ansible.builtin.command: >-
+    kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/{{ calico_version }}/manifests/canal.yaml
+  register: canal_apply
+  changed_when: canal_apply.stdout is search('created|configured')
 
-- name: Parse the latest tag from the API response
-  ansible.builtin.set_fact:
-    latest_tag_cni: "{{ api_response.json.tag_name }}"
+- name: Wait for Canal
+  ansible.builtin.command: kubectl -n kube-system rollout status daemonset/canal --timeout=600s
+  changed_when: false
 
-- name: Fail if the latest tag is not retrieved
-  ansible.builtin.fail:
-    msg: "Failed to retrieve the latest version tag for Calico."
-  when: latest_tag_cni is undefined or latest_tag_cni == ""
+- name: Wait until the control-plane node is Ready
+  ansible.builtin.command: kubectl wait --for=condition=Ready node/{{ ansible_facts['hostname'] }} --timeout=600s
+  changed_when: false
 
-- name: Display the latest tag for Calico
-  ansible.builtin.debug:
-    msg: "Latest version tag for Calico is: {{ latest_tag_cni }}"
-
-- name: Apply Calico CNI manifest
-  ansible.builtin.command:
-    cmd: kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/{{ latest_tag_cni }}/manifests/canal.yaml
-  environment:
-    KUBECONFIG: "{{ kubeconfig_path }}"
-  register: kubectl_apply_output
-
-- name: Display kubectl apply output
-  ansible.builtin.debug:
-    msg: "{{ kubectl_apply_output.stdout }}"
+- name: Wait for CoreDNS
+  ansible.builtin.command: kubectl -n kube-system rollout status deployment/coredns --timeout=600s
+  changed_when: false
