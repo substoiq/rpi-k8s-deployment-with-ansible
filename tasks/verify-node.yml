@@ -22,6 +22,11 @@
     fail_msg: "The memory cgroup is not enabled. Check /boot/firmware/cmdline.txt for cgroup_enable=memory."
     quiet: true
 
+- name: Get the state of the services
+  ansible.builtin.service_facts:
+
 - name: Check that CRI-O is running
-  ansible.builtin.command: systemctl is-active crio
-  changed_when: false
+  ansible.builtin.assert:
+    that: ansible_facts['services']['crio.service']['state'] == 'running'
+    fail_msg: "CRI-O is not running. Check with: systemctl status crio"
+    quiet: true

@@ -21,6 +21,7 @@
 # are shown but are often harmless.
 - name: Run the Longhorn preflight check on all nodes
   ansible.builtin.command: /usr/local/bin/longhornctl check preflight
+  become: true
   become_user: "{{ admin_user }}"
   environment:
     KUBECONFIG: "{{ admin_home }}/.kube/config"
