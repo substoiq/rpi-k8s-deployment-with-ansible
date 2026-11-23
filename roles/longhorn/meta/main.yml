@@ -1,4 +1,13 @@
 ---
-# Install Longhorn storage after a longhornctl preflight check.
+galaxy_info:
+  author: substoiq
+  description: "Install Longhorn storage after a longhornctl preflight check"
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
 dependencies:
   - role: k8s   # shared defaults

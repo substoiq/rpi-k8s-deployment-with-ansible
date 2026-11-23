@@ -240,3 +240,7 @@ Override the versions in your inventory, or change them in the role defaults (se
 - [x] Rolling OS updates (`update.yml`)
 - [x] Remove unnecessary steps and fixed waiting times
 - [x] Skip parts of the installation that have already been done
+
+## License
+
+[MIT](LICENSE)

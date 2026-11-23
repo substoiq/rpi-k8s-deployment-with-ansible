@@ -240,3 +240,7 @@ Overschrijf de versies in je inventory, of pas ze aan in de defaults van de roll
 - [x] OS-updates node voor node (`update.yml`)
 - [x] Overbodige stappen en vaste wachttijden verwijderd
 - [x] Onderdelen die al gedaan zijn worden overgeslagen
+
+## Licentie
+
+[MIT](LICENSE)
