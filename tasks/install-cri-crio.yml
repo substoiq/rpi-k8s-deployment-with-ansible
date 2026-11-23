@@ -1,95 +1,31 @@
 ---
-- name: Add CRI-O repository for libcontainers
-  ansible.builtin.apt_repository:
-    repo: "deb https://download.opensuse.org/repositories/devel:/kubic:/libcontainers:/stable/{{ os_version }}/ /"
-    state: present
-    filename: "devel:kubic:libcontainers:stable"
-    update_cache: no
-
-- name: Add CRI-O repository
-  ansible.builtin.apt_repository:
-    repo: "deb http://download.opensuse.org/repositories/devel:/kubic:/libcontainers:/stable:/cri-o:/{{ crio_version }}/{{ os_version }}/ /"
-    state: present
-    filename: "devel:kubic:libcontainers:stable:cri-o:{{ crio_version }}"
-    update_cache: no
-
-- name: Download Release key for cri-o
+# The CRI-O container runtime from the official CRI-O repository
+# (download.opensuse.org, project isv:cri-o). The old devel:kubic repository
+# is deprecated and has no packages for Debian 13 (Trixie).
+# The CRI-O minor version (crio_version) must match k8s_version.
+- name: Download the signing key of the CRI-O repository
   ansible.builtin.get_url:
-    url: "https://download.opensuse.org/repositories/devel:/kubic:/libcontainers:/stable:/cri-o:/{{ crio_version }}/{{ os_version }}/Release.key"
-    dest: /tmp/cri-o-release.key
-  become: true
-  when:
-  - ansible_facts.os_family == "Debian"
-  - ansible_distribution_version is version('11.0', '>=')
+    url: "{{ crio_repo_url }}Release.key"
+    dest: "{{ apt_keyrings_dir }}/cri-o.asc"
+    mode: "0644"
 
-- name: Download Release key for libcontainers
-  ansible.builtin.get_url:
-    url: "https://download.opensuse.org/repositories/devel:/kubic:/libcontainers:/stable/{{ os_version }}/Release.key"
-    dest: /tmp/libcontainer-release.key
-  become: true
-  when:
-  - ansible_facts.os_family == "Debian"
-  - ansible_distribution_version is version('11.0', '>=')
+- name: Add the CRI-O repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/cri-o.list
+    content: "deb [signed-by={{ apt_keyrings_dir }}/cri-o.asc] {{ crio_repo_url }} /\n"
+    mode: "0644"
+  register: crio_repo
 
-- name: Dearmor cri-o key and add to trusted
-  ansible.builtin.shell:
-    # cmd: gpg --yes --dearmor -o /etc/apt/keyrings/cri-o.gpg < /tmp/cri-o-release.key
-    cmd: gpg --yes --dearmor -o /etc/apt/trusted.gpg.d/cri-o.gpg < /tmp/cri-o-release.key
-  become: true
-  when:
-  - ansible_facts.os_family == "Debian"
-  - ansible_distribution_version is version('11.0', '>=')
-
-- name: Dearmor libcontainer key and add to trusted
-  ansible.builtin.shell:
-    # cmd: gpg --yes --dearmor -o /etc/apt/keyrings/libcontainers.gpg < /tmp/libcontainer-release.key  # this setting give error. Back to /etc/apt/trusted.gpg.d/
-    cmd: gpg --yes --dearmor -o /etc/apt/trusted.gpg.d/libcontainers.gpg < /tmp/libcontainer-release.key
-  become: true
-  when:
-  - ansible_facts.os_family == "Debian"
-  - ansible_distribution_version is version('11.0', '>=')
-
-- name: Remove the temporary key file
-  ansible.builtin.file:
-    path: /tmp/cri-o-release.key
-    state: absent
-
-- name: Remove the temporary key file
-  ansible.builtin.file:
-    path: /tmp/libcontainer-release.key
-    state: absent
-
-- name: Update apt cache
+# cri-o-runc no longer exists: the cri-o package ships its own OCI runtime.
+- name: Install CRI-O
   ansible.builtin.apt:
-    update_cache: yes
-
-- name: Install cri-o and cri-o-runc
-  ansible.builtin.apt:
-    name:
-      - cri-o
-      - cri-o-runc
+    name: cri-o
     state: present
+    update_cache: "{{ crio_repo is changed }}"
 
-- name: Reload systemd manager configuration
-  ansible.builtin.systemd:
-    daemon_reload: yes
-
-- name: Restart CRI-O service
-  ansible.builtin.systemd:
+- name: Enable and start CRI-O
+  ansible.builtin.systemd_service:
     name: crio
-    state: restarted
-
-- name: Enable CRI-O service
-  ansible.builtin.systemd:
-    name: crio
-    enabled: yes
+    enabled: true
     state: started
-
-- name: Check status of CRI-O service
-  ansible.builtin.command:
-    cmd: systemctl status crio
-  register: crio_status
-
-- name: Display CRI-O service status
-  ansible.builtin.debug:
-    msg: "{{ crio_status.stdout }}"
+    daemon_reload: true
