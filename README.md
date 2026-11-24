@@ -135,7 +135,7 @@ For every node:
 4. Write the image, put the SSD on the Pi and boot it.
 5. Give every node a **fixed IP address**, preferably with a DHCP reservation in your router.
 
-Check from your computer that you can log in without a password: `ssh <user>@<ip-address>`.
+Check from your computer that you can log in without a password: `ssh <user>@<ip-address>`. Use the same IP address or host name that you will put in `ansible_host` (step 3): SSH then also stores the host key that Ansible needs.
 
 ## Step 2 – Install Ansible on your computer
 
@@ -158,7 +158,7 @@ Everything in `inventory/` except `example.yml` is ignored by git, so your user 
 | Setting | What to fill in |
 |---|---|
 | host names under `k8s_control_plane` and `k8s_workers` | The host names you set in Raspberry Pi Imager. Exactly **one** control-plane node. The group names themselves are fixed. |
-| `ansible_host` per node | The fixed IP address of the node. |
+| `ansible_host` per node | The fixed IP address of the node, or its host name (see below). |
 | `ansible_user` | The user you created in Raspberry Pi Imager. |
 | `metallb_ip_range` | Free addresses for LoadBalancer services, for example `192.168.100.200-192.168.100.250`. Same network as the nodes, **outside the DHCP range** of your router, without the router or the nodes. A second cluster on the same network needs a different range. |
 
@@ -174,6 +174,43 @@ Everything in `inventory/` except `example.yml` is ignored by git, so your user 
 
 Any other value from `roles/*/defaults/main.yml` can be overridden in the inventory as well, for example `k8s_version`. Inventory values always win over role defaults.
 
+### IP address or host name in `ansible_host`
+
+`ansible_host` is the address Ansible connects to. Both forms work; choose one and use it consistently:
+
+```yaml
+k8s-ctl:
+  ansible_host: 192.168.100.10   # IP address
+k8s-ctl:
+  ansible_host: k8s-ctl          # host name (or k8s-ctl.local)
+```
+
+| Form | Points to note |
+|---|---|
+| IP address | Works without DNS. The IP address must be in `~/.ssh/known_hosts` (see below). |
+| Host name | Your computer must resolve the name (DNS, mDNS `.local` or `/etc/hosts`). Handy when you already log in with `ssh <user>@<host name>`: the host key is then already known. |
+
+The roles do not use `ansible_host` as an IP address: they read the IP address of each node from the facts. So you can switch between the two forms at any time.
+
+### SSH host keys
+
+SSH stores the host key of a node per name **exactly as you typed it**: `ssh <user>@k8s-ctl` and `ssh <user>@192.168.100.10` are two different entries in `~/.ssh/known_hosts`. Ansible cannot answer the question *"Are you sure you want to continue connecting?"*, so a node whose `ansible_host` is not known yet fails with `Host key verification failed`. The same happens after you write a new image to a node: it then has a new host key.
+
+Add the host keys once, with the same names or addresses as in `ansible_host`:
+
+```bash
+ssh-keygen -R <ansible_host>                         # only after a new image: remove the old key
+ssh-keyscan -H <ansible_host> >> ~/.ssh/known_hosts  # add the current key
+```
+
+Or log in once with `ssh <user>@<ansible_host>` and answer `yes`.
+
+Optional: accept unknown hosts automatically, but still refuse a **changed** key. Add this line to the `[ssh_connection]` section of `ansible.cfg`:
+
+```ini
+ssh_args = -o ControlMaster=auto -o ControlPersist=60s -o StrictHostKeyChecking=accept-new
+```
+
 Check that Ansible reaches all nodes:
 
 ```bash
@@ -186,7 +223,31 @@ ansible -i inventory/<cluster>.yml k8s_cluster -m ping
 ansible-playbook -i inventory/<cluster>.yml site.yml
 ```
 
-That is all: the run takes a while (OS upgrade, reboot, image downloads) and needs no input. If your user needs a password for `sudo`, add `-K`.
+That is all: the run takes a while (OS upgrade, reboot, image downloads) and needs no input.
+
+### Password for sudo
+
+The playbooks run their tasks with `sudo` (`become: true`). If your user needs a password for `sudo`, the run stops at the first task with `Missing sudo password`. Check it with:
+
+```bash
+ssh <user>@<ansible_host> 'sudo -n true && echo "sudo without password: OK"'
+```
+
+Choose one of these options:
+
+| Option | How | Points to note |
+|---|---|---|
+| Ask for the password | `ansible-playbook -i inventory/<cluster>.yml site.yml -K` | `-K` (capital K, `--ask-become-pass`) asks for the sudo password once. The user must have the same password on every node. Note: lowercase `-k` asks for the SSH password, not the sudo password. |
+| sudo without a password | On every node, once: see the commands below | No password needed for any later run. Convenient for nodes that you write a new image to often. |
+| Encrypted password | Put `ansible_become_password` in a file encrypted with `ansible-vault`, and run with `--ask-vault-pass` | Never put the password as plain text in the inventory. |
+
+sudo without a password, per node:
+
+```bash
+echo '<user> ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/010-<user>-nopasswd
+sudo chmod 0440 /etc/sudoers.d/010-<user>-nopasswd
+sudo visudo -cf /etc/sudoers.d/010-<user>-nopasswd   # check the file: a broken file blocks sudo
+```
 
 There is no default inventory on purpose: you always choose the cluster with `-i`, so you cannot install on the production cluster by accident.
 
@@ -255,6 +316,8 @@ ansible-playbook -i inventory/<cluster>.yml poweroff.yml
 
 | Problem | Cause and solution |
 |---|---|
+| `Host key verification failed` (ping or first task) | The host key of `ansible_host` is not in `~/.ssh/known_hosts`, or the node has a new key after a new image. Often you log in by host name, while the inventory uses the IP address (or the other way round). See *SSH host keys* in step 3. |
+| `Missing sudo password` | Your user needs a password for `sudo`. Run with `-K`, or see *Password for sudo* in step 4. |
 | `Check that the host name of the node matches the inventory` fails | The inventory name must be the host name of the node. Change the inventory, or the host name of the node. |
 | `Check the required inventory settings` fails | `ansible_user` or `metallb_ip_range` is missing in your inventory. |
 | `Check that the Kubernetes and CRI-O versions match` fails | Give `k8s_version` and `k8s_crio_version` the same minor version, for example both `v1.36`. |
@@ -265,7 +328,7 @@ ansible-playbook -i inventory/<cluster>.yml poweroff.yml
 | `Stop when the cluster does not exist yet` fails | You ran the workers only (`--limit`). Run `site.yml` for the whole cluster first. |
 | `Join the cluster` fails, output is censored | The join command contains a secret token and is hidden. Run again with `-e show_secrets=true` to see the error. |
 | A service stays `<pending>` for an external IP | MetalLB has no free address: check `metallb_ip_range` and `kubectl -n metallb-system get ipaddresspool`. |
-| `Stop when the preflight check found errors` | Read the `error:` lists in the output of the preflight check; usually a package or `iscsid` is missing on a node. Warnings (`warn:`) are shown but do not stop the run. |
+| `Stop when the preflight check found errors` | Read the `error:` lists in the output of the preflight check; usually a package or `iscsid` is missing on a node. Warnings (`warn:`) are shown but do not stop the run. The error `nfs is not loaded` is ignored when `nfs` is built into the kernel of every node (as on Raspberry Pi OS): it then never shows up in `lsmod`, but NFS works. |
 | `update.yml` or `upgrade-kubernetes.yml` stops at the drain step | A pod cannot be moved, often because of a PodDisruptionBudget or a Longhorn volume with its last replica on this node. The node stays cordoned: fix the cause and run `update.yml` again, or `kubectl uncordon <node>`. |
 | USB SSD disconnects | Use the official power supply, or an adapter with its own power. |
 

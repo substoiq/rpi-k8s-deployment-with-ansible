@@ -16,6 +16,16 @@
     dest: /usr/local/bin/longhornctl
     state: link
 
+# longhornctl runs its check pods in the namespace longhorn-system, but does
+# not create that namespace itself. On a new cluster it does not exist yet
+# (longhorn.yaml creates it later), so it is created here first.
+- name: Create the namespace longhorn-system
+  kubernetes.core.k8s:
+    api_version: v1
+    kind: Namespace
+    name: longhorn-system
+    state: present
+
 # longhornctl starts a check pod on every node and prints the result per node
 # as YAML with the lists "error", "warn" and "info". When the check itself
 # cannot run, longhornctl exits with code 1.
@@ -33,6 +43,15 @@
     longhorn_preflight_text: >-
       {{ (longhorn_preflight.stdout ~ '\n' ~ longhorn_preflight.stderr) | regex_replace('[\\\\]n', '\n') }}
 
+# On the Raspberry Pi kernel nfs is built in, so longhornctl (which only looks
+# at loaded modules) reports "nfs is not loaded" although NFS works. The node
+# role records this per node in node_nfs_builtin. Only when every node has nfs
+# built in, that one error line is removed; any other error still stops the run.
+- name: Ignore the nfs module error when nfs is built into every kernel
+  ansible.builtin.set_fact:
+    longhorn_preflight_text: "{{ longhorn_preflight_text | regex_replace('(?m)^.*\\[KernelModules\\] nfs is not loaded.*\\n', '') }}"
+  when: groups['k8s_cluster'] | map('extract', hostvars, 'node_nfs_builtin') | select('equalto', true) | list | length == groups['k8s_cluster'] | length
+
 - name: Show the result of the preflight check
   ansible.builtin.debug:
     msg: "{{ longhorn_preflight_text.splitlines() }}"
@@ -40,7 +59,8 @@
 - name: Stop when the preflight check found errors
   ansible.builtin.fail:
     msg: "The Longhorn preflight check reported errors on one or more nodes (see the 'error:' lists above)."
-  when: longhorn_preflight_text is search('(?m)^\s*error:\s*$')
+  # An "error:" header only counts when an item ("- ...") follows it.
+  when: longhorn_preflight_text is search('(?m)^\s*error:\s*\n\s*- ')
 
 - name: Report warnings of the preflight check
   ansible.builtin.debug:

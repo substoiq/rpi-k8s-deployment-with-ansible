@@ -27,8 +27,16 @@
       - gpg
       - open-iscsi      # Longhorn
       - nfs-common      # Longhorn (RWX volumes and backups)
-      - cryptsetup-bin  # Longhorn (encrypted volumes)
     state: present
+
+# The Longhorn preflight check looks for the package "cryptsetup" itself;
+# "cryptsetup-bin" alone is not enough. Recommended packages (such as
+# cryptsetup-initramfs) are skipped: the boot process does not need them.
+- name: Install cryptsetup (Longhorn encrypted volumes)
+  ansible.builtin.apt:
+    name: cryptsetup
+    state: present
+    install_recommends: false
 
 - name: Remove packages that are no longer needed
   ansible.builtin.apt:
@@ -45,6 +53,39 @@
   community.general.modprobe:
     name: iscsi_tcp
     state: present
+
+# The Longhorn preflight check requires the nfs module (RWX volumes and
+# backups) and the dm_crypt module (encrypted volumes).
+# The Raspberry Pi kernel has nfs built in (it can boot from NFS), so there is
+# no module to load: it never shows up in lsmod. That is recorded here in
+# node_nfs_builtin, so the longhorn role can ignore the preflight error
+# "nfs is not loaded" for this node. On a kernel with nfs as a module, the
+# module is loaded like dm_crypt.
+- name: Check whether nfs is built into the kernel (Longhorn)
+  ansible.builtin.command: grep -qE '/nfs\.ko(\.[a-z]+)?$' /lib/modules/{{ ansible_facts['kernel'] }}/modules.builtin
+  register: node_nfs_builtin_check
+  changed_when: false
+  failed_when: node_nfs_builtin_check.rc > 1
+
+- name: Remember whether nfs is built into the kernel
+  ansible.builtin.set_fact:
+    node_nfs_builtin: "{{ node_nfs_builtin_check.rc == 0 }}"
+
+- name: Load the Longhorn kernel modules at boot
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/longhorn.conf
+    content: |
+      dm_crypt
+      {% if not node_nfs_builtin %}
+      nfs
+      {% endif %}
+    mode: "0644"
+
+- name: Load the Longhorn kernel modules now
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+  loop: "{{ ['dm_crypt'] + ([] if node_nfs_builtin else ['nfs']) }}"
 
 - name: Enable and start iscsid (Longhorn)
   ansible.builtin.systemd_service:

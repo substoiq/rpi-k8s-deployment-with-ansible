@@ -28,7 +28,7 @@ k8s_cluster:
     k8s_control_plane:
       hosts:
         k8s-ctl:                          # must be the host name of the node
-          ansible_host: 192.168.100.10
+          ansible_host: 192.168.100.10    # IP address or host name (see README, step 3)
     k8s_workers:
       hosts:
         k8s-node-01:

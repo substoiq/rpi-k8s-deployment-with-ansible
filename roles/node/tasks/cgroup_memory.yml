@@ -4,10 +4,21 @@
 # this file only at boot, so the change notifies the "Reboot node" handler.
 # The regular expression only matches a line that does not have
 # cgroup_enable=memory yet, so a second run changes nothing.
+#
+# /boot/firmware is a FAT32 partition. FAT32 does not allow ':' in file
+# names, so the "backup: true" option of Ansible (which adds a timestamp
+# such as 20:46:31 to the name) fails there. Instead, the original file is
+# copied once to cmdline.txt.orig.
+- name: Back up the original kernel command line once
+  ansible.builtin.copy:
+    src: /boot/firmware/cmdline.txt
+    dest: /boot/firmware/cmdline.txt.orig
+    remote_src: true
+    force: false
+
 - name: Enable the memory cgroup in the kernel command line
   ansible.builtin.replace:
     path: /boot/firmware/cmdline.txt
     regexp: '^(?!.*cgroup_enable=memory)(.+)$'
     replace: '\1 cgroup_enable=cpuset cgroup_memory=1 cgroup_enable=memory'
-    backup: true
   notify: Reboot node

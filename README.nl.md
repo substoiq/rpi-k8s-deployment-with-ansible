@@ -135,7 +135,7 @@ Voor elke node:
 4. Schrijf de image weg, zet de SSD aan de Pi en start op.
 5. Geef elke node een **vast IP-adres**, het liefst met een DHCP-reservering in je router.
 
-Controleer vanaf je computer dat je zonder wachtwoord kunt inloggen: `ssh <gebruiker>@<ip-adres>`.
+Controleer vanaf je computer dat je zonder wachtwoord kunt inloggen: `ssh <gebruiker>@<ip-adres>`. Gebruik hetzelfde IP-adres of dezelfde hostnaam die je in `ansible_host` zet (stap 3): SSH bewaart dan meteen de host key die Ansible nodig heeft.
 
 ## Stap 2 – Ansible installeren op je computer
 
@@ -158,7 +158,7 @@ Alles in `inventory/` behalve `example.yml` wordt door git genegeerd. Je gebruik
 | Instelling | Wat vul je in |
 |---|---|
 | hostnamen onder `k8s_control_plane` en `k8s_workers` | De hostnamen die je in Raspberry Pi Imager hebt ingesteld. Precies **één** control-plane-node. De groepsnamen zelf liggen vast. |
-| `ansible_host` per node | Het vaste IP-adres van de node. |
+| `ansible_host` per node | Het vaste IP-adres van de node, of de hostnaam (zie hieronder). |
 | `ansible_user` | De gebruiker die je in Raspberry Pi Imager hebt aangemaakt. |
 | `metallb_ip_range` | Vrije adressen voor LoadBalancer-services, bijvoorbeeld `192.168.100.200-192.168.100.250`. Zelfde netwerk als de nodes, **buiten de DHCP-range** van je router, zonder de router of de nodes. Een tweede cluster in hetzelfde netwerk heeft een andere range nodig. |
 
@@ -174,6 +174,43 @@ Alles in `inventory/` behalve `example.yml` wordt door git genegeerd. Je gebruik
 
 Elke andere waarde uit `roles/*/defaults/main.yml` kun je ook in de inventory overschrijven, bijvoorbeeld `k8s_version`. Waarden uit de inventory winnen altijd van de defaults van de rollen.
 
+### IP-adres of hostnaam in `ansible_host`
+
+`ansible_host` is het adres waarmee Ansible verbinding maakt. Beide vormen werken; kies er één en gebruik die consequent:
+
+```yaml
+k8s-ctl:
+  ansible_host: 192.168.100.10   # IP-adres
+k8s-ctl:
+  ansible_host: k8s-ctl          # hostnaam (of k8s-ctl.local)
+```
+
+| Vorm | Bijzonderheden |
+|---|---|
+| IP-adres | Werkt zonder DNS. Het IP-adres moet in `~/.ssh/known_hosts` staan (zie hieronder). |
+| Hostnaam | Je computer moet de naam kunnen vinden (DNS, mDNS `.local` of `/etc/hosts`). Handig als je al inlogt met `ssh <gebruiker>@<hostnaam>`: de host key is dan al bekend. |
+
+De rollen gebruiken `ansible_host` niet als IP-adres: ze lezen het IP-adres van elke node uit de facts. Je kunt dus op elk moment van vorm wisselen.
+
+### SSH host keys
+
+SSH bewaart de host key van een node per naam **precies zoals je die intypt**: `ssh <gebruiker>@k8s-ctl` en `ssh <gebruiker>@192.168.100.10` zijn twee verschillende regels in `~/.ssh/known_hosts`. Ansible kan de vraag *"Are you sure you want to continue connecting?"* niet beantwoorden, dus een node waarvan `ansible_host` nog niet bekend is, faalt met `Host key verification failed`. Hetzelfde gebeurt nadat je een nieuwe image op een node zet: die heeft dan een nieuwe host key.
+
+Voeg de host keys eenmalig toe, met dezelfde namen of adressen als in `ansible_host`:
+
+```bash
+ssh-keygen -R <ansible_host>                         # alleen na een nieuwe image: oude sleutel verwijderen
+ssh-keyscan -H <ansible_host> >> ~/.ssh/known_hosts  # huidige sleutel toevoegen
+```
+
+Of log één keer in met `ssh <gebruiker>@<ansible_host>` en antwoord `yes`.
+
+Optioneel: onbekende hosts automatisch accepteren, maar een **gewijzigde** sleutel nog steeds weigeren. Zet deze regel in de sectie `[ssh_connection]` van `ansible.cfg`:
+
+```ini
+ssh_args = -o ControlMaster=auto -o ControlPersist=60s -o StrictHostKeyChecking=accept-new
+```
+
 Controleer of Ansible alle nodes bereikt:
 
 ```bash
@@ -186,7 +223,31 @@ ansible -i inventory/<cluster>.yml k8s_cluster -m ping
 ansible-playbook -i inventory/<cluster>.yml site.yml
 ```
 
-Dat is alles: de run duurt even (OS-upgrade, herstart, images downloaden) en vraagt geen invoer. Heeft je gebruiker een wachtwoord nodig voor `sudo`, voeg dan `-K` toe.
+Dat is alles: de run duurt even (OS-upgrade, herstart, images downloaden) en vraagt geen invoer.
+
+### Wachtwoord voor sudo
+
+De playbooks voeren hun taken uit met `sudo` (`become: true`). Heeft je gebruiker een wachtwoord nodig voor `sudo`, dan stopt de run bij de eerste taak met `Missing sudo password`. Controleer het met:
+
+```bash
+ssh <gebruiker>@<ansible_host> 'sudo -n true && echo "sudo zonder wachtwoord: OK"'
+```
+
+Kies een van deze opties:
+
+| Optie | Hoe | Bijzonderheden |
+|---|---|---|
+| Wachtwoord laten vragen | `ansible-playbook -i inventory/<cluster>.yml site.yml -K` | `-K` (hoofdletter K, `--ask-become-pass`) vraagt het sudo-wachtwoord één keer. De gebruiker moet op elke node hetzelfde wachtwoord hebben. Let op: kleine `-k` vraagt het SSH-wachtwoord, niet het sudo-wachtwoord. |
+| sudo zonder wachtwoord | Eenmalig op elke node: zie de commando's hieronder | Bij latere runs is geen wachtwoord meer nodig. Handig voor nodes waar je vaak een nieuwe image op zet. |
+| Versleuteld wachtwoord | Zet `ansible_become_password` in een bestand dat met `ansible-vault` is versleuteld, en draai met `--ask-vault-pass` | Zet het wachtwoord nooit als platte tekst in de inventory. |
+
+sudo zonder wachtwoord, per node:
+
+```bash
+echo '<gebruiker> ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/010-<gebruiker>-nopasswd
+sudo chmod 0440 /etc/sudoers.d/010-<gebruiker>-nopasswd
+sudo visudo -cf /etc/sudoers.d/010-<gebruiker>-nopasswd   # controleer het bestand: een kapot bestand blokkeert sudo
+```
 
 Er is bewust geen standaard-inventory: je kiest het cluster altijd met `-i`, zodat je nooit per ongeluk op het productiecluster installeert.
 
@@ -255,6 +316,8 @@ ansible-playbook -i inventory/<cluster>.yml poweroff.yml
 
 | Probleem | Oorzaak en oplossing |
 |---|---|
+| `Host key verification failed` (ping of eerste taak) | De host key van `ansible_host` staat niet in `~/.ssh/known_hosts`, of de node heeft na een nieuwe image een nieuwe sleutel. Vaak log je zelf in met de hostnaam, terwijl de inventory het IP-adres gebruikt (of andersom). Zie *SSH host keys* in stap 3. |
+| `Missing sudo password` | Je gebruiker heeft een wachtwoord nodig voor `sudo`. Draai met `-K`, of zie *Wachtwoord voor sudo* in stap 4. |
 | `Check that the host name of the node matches the inventory` faalt | De naam in de inventory moet de hostnaam van de node zijn. Pas de inventory aan, of de hostnaam van de node. |
 | `Check the required inventory settings` faalt | `ansible_user` of `metallb_ip_range` ontbreekt in je inventory. |
 | `Check that the Kubernetes and CRI-O versions match` faalt | Geef `k8s_version` en `k8s_crio_version` dezelfde minor-versie, bijvoorbeeld allebei `v1.36`. |
@@ -265,7 +328,7 @@ ansible-playbook -i inventory/<cluster>.yml poweroff.yml
 | `Stop when the cluster does not exist yet` faalt | Je hebt alleen de workers gedraaid (`--limit`). Draai eerst `site.yml` voor het hele cluster. |
 | `Join the cluster` faalt, de uitvoer is verborgen | Het join-commando bevat een geheim token en wordt daarom verborgen. Draai opnieuw met `-e show_secrets=true` om de fout te zien. |
 | Een service blijft op `<pending>` voor een extern IP | MetalLB heeft geen vrij adres: controleer `metallb_ip_range` en `kubectl -n metallb-system get ipaddresspool`. |
-| `Stop when the preflight check found errors` | Lees de `error:`-lijsten in de uitvoer van de preflight-check; meestal ontbreekt een pakket of `iscsid` op een node. Waarschuwingen (`warn:`) worden getoond, maar stoppen de run niet. |
+| `Stop when the preflight check found errors` | Lees de `error:`-lijsten in de uitvoer van de preflight-check; meestal ontbreekt een pakket of `iscsid` op een node. Waarschuwingen (`warn:`) worden getoond, maar stoppen de run niet. De fout `nfs is not loaded` wordt genegeerd als `nfs` in de kernel van elke node is ingebouwd (zoals bij Raspberry Pi OS): het staat dan nooit in `lsmod`, maar NFS werkt wel. |
 | `update.yml` of `upgrade-kubernetes.yml` stopt bij het drainen | Een pod kan niet verhuizen, vaak door een PodDisruptionBudget of een Longhorn-volume waarvan de laatste replica op deze node staat. De node blijft gecordond: los de oorzaak op en draai `update.yml` opnieuw, of `kubectl uncordon <node>`. |
 | USB-SSD valt weg | Gebruik de officiële voeding, of een adapter met eigen voeding. |
 
