@@ -334,6 +334,18 @@ The playbook waits until all parts of Argo CD are ready, gives the web UI the fi
 - **Password:** stored on your computer in `local/argocd-admin-<inventory name>.txt` (ignored by git). Change it after the first login; then delete the secret `argocd-initial-admin-secret` (`kubectl -n argocd delete secret argocd-initial-admin-secret`) and the local file.
 - **Update:** change `argocd_version` and run `argocd.yml` again, after reading the [upgrade notes](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/).
 
+### Connect a GitOps repository (optional)
+
+Set `argocd_git_repo_url` (SSH URL) in your inventory and run `argocd.yml` again. The playbook then:
+
+1. creates a read-only **deploy key** on your computer (`local/argocd-deploy-key-<inventory name>`, ignored by git),
+2. shows the public key and waits until you add it in GitHub (repository → *Settings → Deploy keys*); only the first time,
+3. gives the private key to Argo CD (secret `repo-gitops`),
+4. creates the **root Application** (app-of-apps) that follows `clusters/<inventory name>/` in that repository, with automatic sync, prune and self-heal,
+5. tests that the root Application is *Synced* and *Healthy*.
+
+From then on you add or change apps with a commit in the GitOps repository. MetalLB and Longhorn stay in `site.yml`.
+
 ## Troubleshooting
 
 | Problem | Cause and solution |
@@ -353,6 +365,7 @@ The playbook waits until all parts of Argo CD are ready, gives the web UI the fi
 | `Stop when the preflight check found errors` | Read the `error:` lists in the output of the preflight check; usually a package or `iscsid` is missing on a node. Warnings (`warn:`) are shown but do not stop the run. The error `nfs is not loaded` is ignored when `nfs` is built into the kernel of every node (as on Raspberry Pi OS): it then never shows up in `lsmod`, but NFS works. |
 | `update.yml` or `upgrade-kubernetes.yml` stops at the drain step | A pod cannot be moved, often because of a PodDisruptionBudget or a Longhorn volume with its last replica on this node. The node stays cordoned: fix the cause and run `update.yml` again, or `kubectl uncordon <node>`. |
 | `Check the Argo CD settings` fails | Set `argocd_ip` in your inventory (step 8). |
+| `Test: the root Application is Synced and Healthy` fails | Deploy key not added in GitHub, wrong `argocd_git_repo_url`, or the folder `clusters/<inventory name>/` is missing. The Argo CD web UI shows the exact error at the `root` Application. |
 | `Test: the web UI service has address ...` fails | `argocd_ip` is not in `metallb_ip_range`, or already used by another service. |
 | USB SSD disconnects | Use the official power supply, or an adapter with its own power. |
 
@@ -373,7 +386,7 @@ Override the versions in your inventory, or change them in the role defaults (se
 - [x] Remove unnecessary steps and fixed waiting times
 - [x] Skip parts of the installation that have already been done
 - [x] Argo CD as a separate playbook (`argocd.yml`)
-- [ ] Connect Argo CD to a Git repository (GitOps)
+- [x] Connect Argo CD to a Git repository (GitOps)
 
 ## License
 

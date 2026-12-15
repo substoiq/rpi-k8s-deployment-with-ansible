@@ -334,6 +334,18 @@ Het playbook wacht tot alle onderdelen van Argo CD klaar zijn, geeft de webinter
 - **Wachtwoord:** staat op je computer in `local/argocd-admin-<naam inventory>.txt` (genegeerd door git). Wijzig het na de eerste keer inloggen; verwijder daarna de secret `argocd-initial-admin-secret` (`kubectl -n argocd delete secret argocd-initial-admin-secret`) en het lokale bestand.
 - **Bijwerken:** pas `argocd_version` aan en draai `argocd.yml` opnieuw, nadat je de [upgrade-informatie](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/) hebt gelezen.
 
+### Een GitOps-repository koppelen (optioneel)
+
+Zet `argocd_git_repo_url` (SSH-URL) in je inventory en draai `argocd.yml` opnieuw. Het playbook:
+
+1. maakt op je computer een **deploy key** met alleen leesrechten (`local/argocd-deploy-key-<naam inventory>`, genegeerd door git),
+2. toont de publieke key en wacht tot je die in GitHub toevoegt (repository → *Settings → Deploy keys*); alleen de eerste keer,
+3. geeft de private key aan Argo CD (secret `repo-gitops`),
+4. maakt de **root-Application** (app-of-apps) die `clusters/<naam inventory>/` in die repository volgt, met automatisch synchroniseren, prune en self-heal,
+5. test dat de root-Application *Synced* en *Healthy* is.
+
+Daarna voeg je apps toe of wijzig je ze met een commit in de GitOps-repository. MetalLB en Longhorn blijven in `site.yml`.
+
 ## Problemen oplossen
 
 | Probleem | Oorzaak en oplossing |
@@ -353,6 +365,7 @@ Het playbook wacht tot alle onderdelen van Argo CD klaar zijn, geeft de webinter
 | `Stop when the preflight check found errors` | Lees de `error:`-lijsten in de uitvoer van de preflight-check; meestal ontbreekt een pakket of `iscsid` op een node. Waarschuwingen (`warn:`) worden getoond, maar stoppen de run niet. De fout `nfs is not loaded` wordt genegeerd als `nfs` in de kernel van elke node is ingebouwd (zoals bij Raspberry Pi OS): het staat dan nooit in `lsmod`, maar NFS werkt wel. |
 | `update.yml` of `upgrade-kubernetes.yml` stopt bij het drainen | Een pod kan niet verhuizen, vaak door een PodDisruptionBudget of een Longhorn-volume waarvan de laatste replica op deze node staat. De node blijft gecordond: los de oorzaak op en draai `update.yml` opnieuw, of `kubectl uncordon <node>`. |
 | `Check the Argo CD settings` faalt | Zet `argocd_ip` in je inventory (stap 8). |
+| `Test: the root Application is Synced and Healthy` faalt | Deploy key niet toegevoegd in GitHub, verkeerde `argocd_git_repo_url`, of de map `clusters/<naam inventory>/` ontbreekt. De webinterface van Argo CD toont de precieze fout bij de Application `root`. |
 | `Test: the web UI service has address ...` faalt | `argocd_ip` ligt niet in `metallb_ip_range`, of een andere service gebruikt het al. |
 | USB-SSD valt weg | Gebruik de officiële voeding, of een adapter met eigen voeding. |
 
@@ -373,7 +386,7 @@ Overschrijf de versies in je inventory, of pas ze aan in de defaults van de roll
 - [x] Overbodige stappen en vaste wachttijden verwijderd
 - [x] Onderdelen die al gedaan zijn worden overgeslagen
 - [x] Argo CD als apart playbook (`argocd.yml`)
-- [ ] Argo CD koppelen aan een Git-repository (GitOps)
+- [x] Argo CD koppelen aan een Git-repository (GitOps)
 
 ## Licentie
 

@@ -13,3 +13,13 @@ argocd_ip: ""
 argocd_cluster_name: "{{ inventory_file | basename | splitext | first }}"
 argocd_local_dir: "{{ playbook_dir }}/local"
 argocd_admin_password_file: "{{ argocd_local_dir }}/argocd-admin-{{ argocd_cluster_name }}.txt"
+
+# --- Git connection (GitOps), optional ---------------------------------------
+# Set argocd_git_repo_url in the inventory to connect Argo CD to your GitOps
+# repository (SSH URL). Empty: only Argo CD itself is installed.
+argocd_git_repo_url: ""
+argocd_git_revision: main
+# Folder in the repository with the Applications for this cluster
+argocd_git_path: "clusters/{{ argocd_cluster_name }}"
+# Read-only deploy key, created on your computer (private key stays in local/)
+argocd_git_deploy_key_file: "{{ argocd_local_dir }}/argocd-deploy-key-{{ argocd_cluster_name }}"

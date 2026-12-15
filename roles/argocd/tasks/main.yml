@@ -86,3 +86,7 @@
 
 - name: Include the tests
   ansible.builtin.include_tasks: test.yml
+
+- name: Connect Argo CD to the GitOps repository
+  ansible.builtin.include_tasks: git.yml
+  when: argocd_git_repo_url | length > 0
