@@ -1,0 +1,97 @@
+---
+# --- Root CA on your computer (only created when it does not exist yet) ----
+- name: Create the root CA on your computer
+  delegate_to: localhost
+  become: false
+  run_once: true
+  block:
+    - name: Create the folder for the root CA
+      ansible.builtin.file:
+        path: "{{ cluster_ca_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Look for an existing root CA
+      ansible.builtin.stat:
+        path: "{{ cluster_ca_dir }}/ca.crt"
+      register: cluster_ca_crt
+
+    - name: Create the private key of the root CA
+      community.crypto.openssl_privatekey:
+        path: "{{ cluster_ca_dir }}/ca.key"
+        type: ECC
+        curve: secp256r1
+        mode: "0600"
+      when: not cluster_ca_crt.stat.exists
+
+    - name: Create the signing request of the root CA
+      community.crypto.openssl_csr_pipe:
+        privatekey_path: "{{ cluster_ca_dir }}/ca.key"
+        common_name: "{{ cluster_ca_common_name }}"
+        use_common_name_for_san: false
+        basic_constraints: ["CA:TRUE"]
+        basic_constraints_critical: true
+        key_usage: [keyCertSign, cRLSign]
+        key_usage_critical: true
+      register: cluster_ca_csr
+      when: not cluster_ca_crt.stat.exists
+
+    - name: Create the self-signed root certificate
+      community.crypto.x509_certificate:
+        path: "{{ cluster_ca_dir }}/ca.crt"
+        csr_content: "{{ cluster_ca_csr.csr }}"
+        privatekey_path: "{{ cluster_ca_dir }}/ca.key"
+        provider: selfsigned
+        selfsigned_not_after: "+{{ cluster_ca_valid_days }}d"
+        mode: "0644"
+      when: not cluster_ca_crt.stat.exists
+
+    - name: "Test: the root certificate is a CA"
+      community.crypto.x509_certificate_info:
+        path: "{{ cluster_ca_dir }}/ca.crt"
+      register: cluster_ca_info
+      failed_when: not cluster_ca_info.basic_constraints is contains('CA:TRUE')
+
+# --- Root CA in the cluster -------------------------------------------------
+# cert-manager (via Argo CD) uses this namespace later; creating it now is fine.
+- name: Create the namespace {{ cluster_ca_namespace }}
+  kubernetes.core.k8s:
+    api_version: v1
+    kind: Namespace
+    name: "{{ cluster_ca_namespace }}"
+    state: present
+
+- name: Store the root CA as secret {{ cluster_ca_secret }}
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      type: kubernetes.io/tls
+      metadata:
+        name: "{{ cluster_ca_secret }}"
+        namespace: "{{ cluster_ca_namespace }}"
+      data:
+        tls.crt: "{{ lookup('ansible.builtin.file', cluster_ca_dir ~ '/ca.crt') | b64encode }}"
+        tls.key: "{{ lookup('ansible.builtin.file', cluster_ca_dir ~ '/ca.key') | b64encode }}"
+  no_log: true
+
+- name: "Test: the secret holds the root CA of your computer"
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ cluster_ca_namespace }}"
+    name: "{{ cluster_ca_secret }}"
+  register: cluster_ca_k8s
+  no_log: true
+  failed_when: >-
+    cluster_ca_k8s.resources | length == 0 or
+    (cluster_ca_k8s.resources[0].data['tls.crt'] | b64decode | trim) !=
+    (lookup('ansible.builtin.file', cluster_ca_dir ~ '/ca.crt') | trim)
+
+- name: Show what to do next
+  ansible.builtin.debug:
+    msg:
+      - "Root CA: {{ cluster_ca_dir }}/ca.crt (back up this folder, it holds the private key)"
+      - "Trust it once on your Mac:"
+      - "  sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain {{ cluster_ca_dir }}/ca.crt"
+      - "Then let Argo CD install cert-manager, the ClusterIssuer and Traefik from the GitOps repository."

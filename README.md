@@ -31,7 +31,7 @@ All versions are pinned in the role defaults, so every install gives the same re
 | MetalLB | v0.16.2 | `metallb_version` (`roles/metallb/defaults/main.yml`) |
 | Longhorn + longhornctl | v1.12.2 | `longhorn_version` (`roles/longhorn/defaults/main.yml`) |
 | Argo CD (`argocd.yml` only) | v3.6.4 | `argocd_version` (`roles/argocd/defaults/main.yml`) |
-| Ansible collections | community.general 14.x, ansible.posix 2.x, kubernetes.core 6.x | `requirements.yml` |
+| Ansible collections | community.general 14.x, ansible.posix 2.x, kubernetes.core 6.x, community.crypto 3.x | `requirements.yml` |
 
 ## Architecture
 
@@ -85,6 +85,7 @@ No SD card is needed: the Pi 4 boots from USB. If a Pi does not boot from the SS
 ├── upgrade-kubernetes.yml    Upgrade Kubernetes and CRI-O with kubeadm, one node at a time
 ├── poweroff.yml              Power off all nodes (workers first)
 ├── argocd.yml                Install Argo CD on a running cluster (optional, step 8)
+├── cluster-ca.yml            Root CA for cert-manager (optional, step 9)
 ├── ansible.cfg               Ansible settings (no default inventory, on purpose)
 ├── requirements.yml          Required Ansible collections (pinned)
 ├── LICENSE                   MIT license
@@ -108,6 +109,7 @@ No SD card is needed: the Pi 4 boots from USB. If a Pi does not boot from the SS
     ├── metallb/              MetalLB + address pool (templates/metallb-config.yaml.j2)
     ├── longhorn/             longhornctl preflight check + Longhorn + UI service
     ├── argocd/               Argo CD + web UI service on a fixed address, with tests
+    ├── cluster_ca/           Root CA on your computer + secret for cert-manager
     └── k8s_upgrade/          kubeadm upgrade (for upgrade-kubernetes.yml)
 ```
 
@@ -346,6 +348,25 @@ Set `argocd_git_repo_url` (SSH URL) in your inventory and run `argocd.yml` again
 
 From then on you add or change apps with a commit in the GitOps repository. MetalLB and Longhorn stay in `site.yml`.
 
+## Step 9 – Root CA for cert-manager (optional)
+
+cert-manager, its ClusterIssuer and Traefik come from the GitOps repository via Argo CD. Only the **root CA**
+stays with Ansible, because its private key must never be in Git. Run this **before** those apps arrive:
+
+```bash
+ansible-playbook -i inventory/<cluster>.yml cluster-ca.yml
+```
+
+- The first run creates the root CA on your computer in `local/ca/` (ignored by git). Later runs and other
+  clusters reuse it. **Back up `local/ca/`**: it holds the private key.
+- The CA is stored as secret `homelab-root-ca` in namespace `cert-manager`; the ClusterIssuer `homelab-ca`
+  in the GitOps repository refers to it. The playbook tests that the secret matches your local CA.
+- Trust the CA once on your Mac, then your browser trusts every cluster:
+
+  ```bash
+  sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain local/ca/ca.crt
+  ```
+
 ## Troubleshooting
 
 | Problem | Cause and solution |
@@ -387,6 +408,7 @@ Override the versions in your inventory, or change them in the role defaults (se
 - [x] Skip parts of the installation that have already been done
 - [x] Argo CD as a separate playbook (`argocd.yml`)
 - [x] Connect Argo CD to a Git repository (GitOps)
+- [x] Root CA for cert-manager (`cluster-ca.yml`)
 
 ## License
 

@@ -1,0 +1,14 @@
+---
+# Root CA for cert-manager (before cert-manager arrives via Argo CD):
+#   ansible-playbook -i inventory/<cluster>.yml cluster-ca.yml
+# The CA is created ONCE on your computer in local/ca/ (ignored by git) and
+# is used for every cluster. The private key never goes into Git; Argo CD
+# only manages the ClusterIssuer that points to the secret made here.
+
+- name: Put the root CA in the cluster from the control-plane node
+  hosts: k8s_control_plane
+  become: true
+  environment:
+    K8S_AUTH_KUBECONFIG: "{{ k8s_kubeconfig_admin }}"   # used by kubernetes.core
+  roles:
+    - cluster_ca
