@@ -334,6 +334,7 @@ Het playbook wacht tot alle onderdelen van Argo CD klaar zijn, geeft de webinter
 
 - **Webinterface:** `https://<argocd_ip>`, gebruiker `admin`. Argo CD gebruikt voorlopig een eigen self-signed certificaat, dus je browser geeft een waarschuwing.
 - **Wachtwoord:** staat op je computer in `local/argocd-admin-<naam inventory>.txt` (genegeerd door git). Wijzig het na de eerste keer inloggen; verwijder daarna de secret `argocd-initial-admin-secret` (`kubectl -n argocd delete secret argocd-initial-admin-secret`) en het lokale bestand.
+- **Certificaat:** met een secret `argocd-server-tls` (gemaakt door cert-manager via de GitOps-repository) gebruikt Argo CD dat certificaat. `argocd-server` leest het alleen bij de start; het playbook zet een Reloader-annotatie, zodat Reloader (GitOps-repository) hem herstart als het certificaat vernieuwd wordt.
 - **Bijwerken:** pas `argocd_version` aan en draai `argocd.yml` opnieuw, nadat je de [upgrade-informatie](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/) hebt gelezen.
 
 ### Een GitOps-repository koppelen (optioneel)

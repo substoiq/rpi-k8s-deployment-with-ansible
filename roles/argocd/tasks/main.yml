@@ -25,6 +25,20 @@
     server_side_apply:
       field_manager: ansible
 
+# argocd-server reads its certificate (secret argocd-server-tls, made by
+# cert-manager via the GitOps repository) only at start. Reloader restarts it
+# when that secret changes. Without Reloader this annotation does nothing.
+- name: Restart argocd-server when its certificate changes (Reloader)
+  kubernetes.core.k8s:
+    state: patched
+    kind: Deployment
+    namespace: "{{ argocd_namespace }}"
+    name: argocd-server
+    definition:
+      metadata:
+        annotations:
+          secret.reloader.stakater.com/reload: argocd-server-tls
+
 - name: Wait for the Argo CD deployments
   kubernetes.core.k8s_info:
     kind: Deployment

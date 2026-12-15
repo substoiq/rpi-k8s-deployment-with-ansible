@@ -334,6 +334,7 @@ The playbook waits until all parts of Argo CD are ready, gives the web UI the fi
 
 - **Web UI:** `https://<argocd_ip>`, user `admin`. Argo CD uses its own self-signed certificate for now, so your browser shows a warning.
 - **Password:** stored on your computer in `local/argocd-admin-<inventory name>.txt` (ignored by git). Change it after the first login; then delete the secret `argocd-initial-admin-secret` (`kubectl -n argocd delete secret argocd-initial-admin-secret`) and the local file.
+- **Certificate:** with an `argocd-server-tls` secret (made by cert-manager via the GitOps repository), Argo CD uses that certificate. `argocd-server` reads it only at start; the playbook adds a Reloader annotation, so Reloader (GitOps repository) restarts it when the certificate is renewed.
 - **Update:** change `argocd_version` and run `argocd.yml` again, after reading the [upgrade notes](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/).
 
 ### Connect a GitOps repository (optional)
