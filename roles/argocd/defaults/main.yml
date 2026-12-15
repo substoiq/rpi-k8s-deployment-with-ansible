@@ -1,0 +1,15 @@
+---
+# Argo CD release; the official non-HA manifest of this version is applied.
+argocd_version: "v3.6.4"
+argocd_manifest_url: "https://raw.githubusercontent.com/argoproj/argo-cd/{{ argocd_version }}/manifests/install.yaml"
+argocd_namespace: argocd
+
+# Fixed address of the Argo CD web UI and API. Required: set it in the
+# inventory, a free address from metallb_ip_range.
+argocd_ip: ""
+
+# The initial admin password is stored on your computer in this file.
+# The name contains the inventory file name, e.g. local/argocd-admin-blue.txt.
+argocd_cluster_name: "{{ inventory_file | basename | splitext | first }}"
+argocd_local_dir: "{{ playbook_dir }}/local"
+argocd_admin_password_file: "{{ argocd_local_dir }}/argocd-admin-{{ argocd_cluster_name }}.txt"

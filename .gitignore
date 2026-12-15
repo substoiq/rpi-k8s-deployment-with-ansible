@@ -5,5 +5,8 @@
 inventory/*
 !inventory/example.yml
 
+# Files for you only, e.g. the Argo CD admin password
+local/
+
 # Ansible runtime files
 *.retry

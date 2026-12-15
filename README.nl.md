@@ -15,6 +15,8 @@ Twee aparte playbooks onderhouden een draaiend cluster, één node tegelijk:
 - `update.yml`: OS-updates (drainen, upgraden, herstarten, uncordonen)
 - `upgrade-kubernetes.yml`: Kubernetes en CRI-O upgraden met `kubeadm upgrade`
 
+Optioneel, ook apart: `argocd.yml` installeert **Argo CD** (GitOps) op een draaiend cluster (stap 8).
+
 Doel-OS: **Raspberry Pi OS Lite (64-bit), Debian 13 "Trixie"**. De control-plane-node moet Trixie draaien; worker-nodes mogen nog Bookworm (Debian 12) draaien.
 
 ## Versies
@@ -28,6 +30,7 @@ Alle versies staan vast in de defaults van de rollen, zodat elke installatie het
 | Canal (uit de Calico-release) | v3.32.4 | `canal_version` (`roles/canal/defaults/main.yml`) |
 | MetalLB | v0.16.2 | `metallb_version` (`roles/metallb/defaults/main.yml`) |
 | Longhorn + longhornctl | v1.12.2 | `longhorn_version` (`roles/longhorn/defaults/main.yml`) |
+| Argo CD (alleen `argocd.yml`) | v3.6.4 | `argocd_version` (`roles/argocd/defaults/main.yml`) |
 | Ansible-collections | community.general 14.x, ansible.posix 2.x, kubernetes.core 6.x | `requirements.yml` |
 
 ## Architectuur
@@ -81,6 +84,7 @@ Een SD-kaart is niet nodig: de Pi 4 start op vanaf USB. Start een Pi niet op van
 ├── update.yml                OS-update van een draaiend cluster, één node tegelijk
 ├── upgrade-kubernetes.yml    Kubernetes en CRI-O upgraden met kubeadm, één node tegelijk
 ├── poweroff.yml              Alle nodes uitzetten (workers eerst)
+├── argocd.yml                Argo CD installeren op een draaiend cluster (optioneel, stap 8)
 ├── ansible.cfg               Ansible-instellingen (bewust geen standaard-inventory)
 ├── requirements.yml          Benodigde Ansible-collections (vaste versies)
 ├── LICENSE                   MIT-licentie
@@ -103,6 +107,7 @@ Een SD-kaart is niet nodig: de Pi 4 start op vanaf USB. Start een Pi niet op van
     ├── worker/               Workers joinen (token alleen als het nodig is)
     ├── metallb/              MetalLB + adrespool (templates/metallb-config.yaml.j2)
     ├── longhorn/             Preflight-check met longhornctl + Longhorn + UI-service
+    ├── argocd/               Argo CD + service voor de webinterface op een vast adres, met tests
     └── k8s_upgrade/          kubeadm upgrade (voor upgrade-kubernetes.yml)
 ```
 
@@ -312,6 +317,23 @@ Het hele cluster uitzetten:
 ansible-playbook -i inventory/<cluster>.yml poweroff.yml
 ```
 
+## Stap 8 – Argo CD (optioneel)
+
+`argocd.yml` installeert [Argo CD](https://argo-cd.readthedocs.io/) vanuit het officiële manifest (non-HA). Het hoort niet bij `site.yml`: je draait het zelf op een draaiend cluster.
+
+1. Zet `argocd_ip` in je inventory: een vrij adres uit `metallb_ip_range`.
+2. Draai:
+
+   ```bash
+   ansible-playbook -i inventory/<cluster>.yml argocd.yml
+   ```
+
+Het playbook wacht tot alle onderdelen van Argo CD klaar zijn, geeft de webinterface het vaste adres `argocd_ip` (service `argocd-server-lb`) en test dat vanaf je computer: `/healthz` antwoordt en inloggen als admin werkt.
+
+- **Webinterface:** `https://<argocd_ip>`, gebruiker `admin`. Argo CD gebruikt voorlopig een eigen self-signed certificaat, dus je browser geeft een waarschuwing.
+- **Wachtwoord:** staat op je computer in `local/argocd-admin-<naam inventory>.txt` (genegeerd door git). Wijzig het na de eerste keer inloggen; verwijder daarna de secret `argocd-initial-admin-secret` (`kubectl -n argocd delete secret argocd-initial-admin-secret`) en het lokale bestand.
+- **Bijwerken:** pas `argocd_version` aan en draai `argocd.yml` opnieuw, nadat je de [upgrade-informatie](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/) hebt gelezen.
+
 ## Problemen oplossen
 
 | Probleem | Oorzaak en oplossing |
@@ -330,6 +352,8 @@ ansible-playbook -i inventory/<cluster>.yml poweroff.yml
 | Een service blijft op `<pending>` voor een extern IP | MetalLB heeft geen vrij adres: controleer `metallb_ip_range` en `kubectl -n metallb-system get ipaddresspool`. |
 | `Stop when the preflight check found errors` | Lees de `error:`-lijsten in de uitvoer van de preflight-check; meestal ontbreekt een pakket of `iscsid` op een node. Waarschuwingen (`warn:`) worden getoond, maar stoppen de run niet. De fout `nfs is not loaded` wordt genegeerd als `nfs` in de kernel van elke node is ingebouwd (zoals bij Raspberry Pi OS): het staat dan nooit in `lsmod`, maar NFS werkt wel. |
 | `update.yml` of `upgrade-kubernetes.yml` stopt bij het drainen | Een pod kan niet verhuizen, vaak door een PodDisruptionBudget of een Longhorn-volume waarvan de laatste replica op deze node staat. De node blijft gecordond: los de oorzaak op en draai `update.yml` opnieuw, of `kubectl uncordon <node>`. |
+| `Check the Argo CD settings` faalt | Zet `argocd_ip` in je inventory (stap 8). |
+| `Test: the web UI service has address ...` faalt | `argocd_ip` ligt niet in `metallb_ip_range`, of een andere service gebruikt het al. |
 | USB-SSD valt weg | Gebruik de officiële voeding, of een adapter met eigen voeding. |
 
 ## Versies wijzigen
@@ -348,6 +372,8 @@ Overschrijf de versies in je inventory, of pas ze aan in de defaults van de roll
 - [x] OS-updates node voor node (`update.yml`)
 - [x] Overbodige stappen en vaste wachttijden verwijderd
 - [x] Onderdelen die al gedaan zijn worden overgeslagen
+- [x] Argo CD als apart playbook (`argocd.yml`)
+- [ ] Argo CD koppelen aan een Git-repository (GitOps)
 
 ## Licentie
 

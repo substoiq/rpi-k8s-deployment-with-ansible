@@ -1,0 +1,15 @@
+---
+# Install Argo CD on a running cluster (after site.yml):
+#   ansible-playbook -i inventory/<cluster>.yml argocd.yml
+# Separate from site.yml on purpose: the cluster installation never installs
+# Argo CD by itself. Running it again is safe; to update Argo CD, change
+# argocd_version and run it again (read the Argo CD upgrade notes first).
+# The admin password is stored on your computer in local/ (ignored by git).
+
+- name: Install Argo CD from the control-plane node
+  hosts: k8s_control_plane
+  become: true
+  environment:
+    K8S_AUTH_KUBECONFIG: "{{ k8s_kubeconfig_admin }}"   # used by kubernetes.core
+  roles:
+    - argocd

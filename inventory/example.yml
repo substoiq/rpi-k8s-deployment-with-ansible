@@ -16,6 +16,10 @@ k8s_cluster:
     # without the router or the nodes themselves.
     metallb_ip_range: "192.168.100.200-192.168.100.250"
 
+    # Only for argocd.yml: fixed address of the Argo CD web UI, a free
+    # address from metallb_ip_range.
+    argocd_ip: "192.168.100.201"
+
     # Optional settings, shown with their default value. Any other default
     # from roles/*/defaults/main.yml can be overridden here as well, for
     # example k8s_version.
