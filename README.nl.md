@@ -15,7 +15,7 @@ Twee aparte playbooks onderhouden een draaiend cluster, één node tegelijk:
 - `update.yml`: OS-updates (drainen, upgraden, herstarten, uncordonen)
 - `upgrade-kubernetes.yml`: Kubernetes en CRI-O upgraden met `kubeadm upgrade`
 
-Optioneel, ook apart: `argocd.yml` installeert **Argo CD** (GitOps) op een draaiend cluster (stap 8).
+Optioneel, ook apart: `argocd.yml` installeert **Argo CD** (GitOps) op een draaiend cluster (stap 8). `cluster-ca.yml` en `sealed-secrets-key.yml` zetten de sleutels klaar die nooit in Git mogen staan (stap 9 en 10).
 
 Doel-OS: **Raspberry Pi OS Lite (64-bit), Debian 13 "Trixie"**. De control-plane-node moet Trixie draaien; worker-nodes mogen nog Bookworm (Debian 12) draaien.
 
@@ -86,6 +86,7 @@ Een SD-kaart is niet nodig: de Pi 4 start op vanaf USB. Start een Pi niet op van
 ├── poweroff.yml              Alle nodes uitzetten (workers eerst)
 ├── argocd.yml                Argo CD installeren op een draaiend cluster (optioneel, stap 8)
 ├── cluster-ca.yml            Root-CA voor cert-manager (optioneel, stap 9)
+├── sealed-secrets-key.yml    Sleutel voor Sealed Secrets, één per cluster (optioneel, stap 10)
 ├── ansible.cfg               Ansible-instellingen (bewust geen standaard-inventory)
 ├── requirements.yml          Benodigde Ansible-collections (vaste versies)
 ├── LICENSE                   MIT-licentie
@@ -110,6 +111,7 @@ Een SD-kaart is niet nodig: de Pi 4 start op vanaf USB. Start een Pi niet op van
     ├── longhorn/             Preflight-check met longhornctl + Longhorn + UI-service
     ├── argocd/               Argo CD + service voor de webinterface op een vast adres, met tests
     ├── cluster_ca/           Root-CA op je computer + secret voor cert-manager
+    ├── sealed_secrets/       Sleutel voor Sealed Secrets op je computer + secret voor de controller
     └── k8s_upgrade/          kubeadm upgrade (voor upgrade-kubernetes.yml)
 ```
 
@@ -368,6 +370,24 @@ ansible-playbook -i inventory/<cluster>.yml cluster-ca.yml
   sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain local/ca/ca.crt
   ```
 
+## Stap 10 – Sleutel voor Sealed Secrets (optioneel)
+
+Met [Sealed Secrets](https://github.com/bitnami/sealed-secrets) bewaar je wachtwoorden **versleuteld** in de
+GitOps-repository; alleen de controller in het cluster kan ze ontsleutelen. De controller komt via Argo CD uit de
+GitOps-repository, zijn sleutel komt van Ansible. Draai dit **voordat** de controller aankomt:
+
+```bash
+ansible-playbook -i inventory/<cluster>.yml sealed-secrets-key.yml
+```
+
+- De eerste run maakt een sleutel voor **dit cluster** op je computer, in `local/sealed-secrets/` (genegeerd door git):
+  `<cluster>.key` (geheim) en `<cluster>.crt` (publiek). Elk cluster heeft een eigen sleutel.
+- De sleutel komt als secret `sealed-secrets-key-ansible` in namespace `sealed-secrets`.
+- Kopieer het `.crt`-bestand naar de GitOps-repository; het playbook toont het commando. `kubeseal` versleutelt ermee.
+- **Maak meteen een backup van het `.key`-bestand**, bijvoorbeeld als bijlage in KeePassXC. Zonder die sleutel zijn na
+  een herinstallatie alle versleutelde secrets in Git onleesbaar. Het playbook vervangt nooit een sleutel: heeft het
+  cluster er een en je computer niet, dan stopt het.
+
 ## Problemen oplossen
 
 | Probleem | Oorzaak en oplossing |
@@ -389,6 +409,7 @@ ansible-playbook -i inventory/<cluster>.yml cluster-ca.yml
 | `Check the Argo CD settings` faalt | Zet `argocd_ip` in je inventory (stap 8). |
 | `Test: the root Application is Synced and Healthy` faalt | Deploy key niet toegevoegd in GitHub, verkeerde `argocd_git_repo_url`, of de map `clusters/<naam inventory>/` ontbreekt. De webinterface van Argo CD toont de precieze fout bij de Application `root`. |
 | `Test: the web UI service has address ...` faalt | `argocd_ip` ligt niet in `metallb_ip_range`, of een andere service gebruikt het al. |
+| `Check that the cluster does not have another key` faalt | De sleutel in `local/sealed-secrets/` ontbreekt of is anders dan die in het cluster. Zet `<cluster>.key` terug uit je backup (stap 10). |
 | USB-SSD valt weg | Gebruik de officiële voeding, of een adapter met eigen voeding. |
 
 ## Versies wijzigen
@@ -410,6 +431,7 @@ Overschrijf de versies in je inventory, of pas ze aan in de defaults van de roll
 - [x] Argo CD als apart playbook (`argocd.yml`)
 - [x] Argo CD koppelen aan een Git-repository (GitOps)
 - [x] Root-CA voor cert-manager (`cluster-ca.yml`)
+- [x] Sleutel voor Sealed Secrets (`sealed-secrets-key.yml`)
 
 ## Licentie
 

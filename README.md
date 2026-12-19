@@ -15,7 +15,7 @@ Two separate playbooks maintain a running cluster, one node at a time:
 - `update.yml`: OS updates (drain, upgrade, reboot, uncordon)
 - `upgrade-kubernetes.yml`: upgrade Kubernetes and CRI-O with `kubeadm upgrade`
 
-Optional, also separate: `argocd.yml` installs **Argo CD** (GitOps) on a running cluster (step 8).
+Optional, also separate: `argocd.yml` installs **Argo CD** (GitOps) on a running cluster (step 8). `cluster-ca.yml` and `sealed-secrets-key.yml` prepare the keys that must never be in Git (steps 9 and 10).
 
 Target OS: **Raspberry Pi OS Lite (64-bit), Debian 13 "Trixie"**. The control-plane node must run Trixie; worker nodes can still run Bookworm (Debian 12).
 
@@ -86,6 +86,7 @@ No SD card is needed: the Pi 4 boots from USB. If a Pi does not boot from the SS
 ├── poweroff.yml              Power off all nodes (workers first)
 ├── argocd.yml                Install Argo CD on a running cluster (optional, step 8)
 ├── cluster-ca.yml            Root CA for cert-manager (optional, step 9)
+├── sealed-secrets-key.yml    Key for Sealed Secrets, one per cluster (optional, step 10)
 ├── ansible.cfg               Ansible settings (no default inventory, on purpose)
 ├── requirements.yml          Required Ansible collections (pinned)
 ├── LICENSE                   MIT license
@@ -110,6 +111,7 @@ No SD card is needed: the Pi 4 boots from USB. If a Pi does not boot from the SS
     ├── longhorn/             longhornctl preflight check + Longhorn + UI service
     ├── argocd/               Argo CD + web UI service on a fixed address, with tests
     ├── cluster_ca/           Root CA on your computer + secret for cert-manager
+    ├── sealed_secrets/       Sealed Secrets key on your computer + secret for the controller
     └── k8s_upgrade/          kubeadm upgrade (for upgrade-kubernetes.yml)
 ```
 
@@ -368,6 +370,24 @@ ansible-playbook -i inventory/<cluster>.yml cluster-ca.yml
   sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain local/ca/ca.crt
   ```
 
+## Step 10 – Key for Sealed Secrets (optional)
+
+With [Sealed Secrets](https://github.com/bitnami/sealed-secrets) you store passwords **encrypted** in the GitOps
+repository; only the controller in the cluster can decrypt them. The controller comes from the GitOps repository via
+Argo CD, its key comes from Ansible. Run this **before** the controller arrives:
+
+```bash
+ansible-playbook -i inventory/<cluster>.yml sealed-secrets-key.yml
+```
+
+- The first run creates a key for **this cluster** on your computer, in `local/sealed-secrets/` (ignored by git):
+  `<cluster>.key` (secret) and `<cluster>.crt` (public). Every cluster has its own key.
+- The key is stored as secret `sealed-secrets-key-ansible` in namespace `sealed-secrets`.
+- Copy the `.crt` file to the GitOps repository; the playbook shows the command. `kubeseal` encrypts with it.
+- **Back up the `.key` file right away**, for example as an attachment in KeePassXC. Without it, all sealed secrets in
+  Git are unreadable after a reinstall. The playbook never replaces a key: if the cluster has a key and your computer
+  does not, it stops.
+
 ## Troubleshooting
 
 | Problem | Cause and solution |
@@ -389,6 +409,7 @@ ansible-playbook -i inventory/<cluster>.yml cluster-ca.yml
 | `Check the Argo CD settings` fails | Set `argocd_ip` in your inventory (step 8). |
 | `Test: the root Application is Synced and Healthy` fails | Deploy key not added in GitHub, wrong `argocd_git_repo_url`, or the folder `clusters/<inventory name>/` is missing. The Argo CD web UI shows the exact error at the `root` Application. |
 | `Test: the web UI service has address ...` fails | `argocd_ip` is not in `metallb_ip_range`, or already used by another service. |
+| `Check that the cluster does not have another key` fails | The key in `local/sealed-secrets/` is missing or differs from the one in the cluster. Restore `<cluster>.key` from your backup (step 10). |
 | USB SSD disconnects | Use the official power supply, or an adapter with its own power. |
 
 ## Changing versions
@@ -410,6 +431,7 @@ Override the versions in your inventory, or change them in the role defaults (se
 - [x] Argo CD as a separate playbook (`argocd.yml`)
 - [x] Connect Argo CD to a Git repository (GitOps)
 - [x] Root CA for cert-manager (`cluster-ca.yml`)
+- [x] Key for Sealed Secrets (`sealed-secrets-key.yml`)
 
 ## License
 

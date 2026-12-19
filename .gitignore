@@ -7,6 +7,8 @@ inventory/*
 
 # Files for you only, e.g. the Argo CD admin password
 local/
+SOP-k8s-cluster-installatie.md
+overdracht-k8s-blue-platform.md
 
 # Ansible runtime files
 *.retry

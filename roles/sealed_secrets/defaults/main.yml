@@ -1,0 +1,12 @@
+---
+# One key per cluster, named after the inventory file: local/sealed-secrets/
+# blue.key (secret) and blue.crt (public: copy it to the GitOps repository).
+sealed_secrets_cluster_name: "{{ inventory_file | basename | splitext | first }}"
+sealed_secrets_dir: "{{ playbook_dir }}/local/sealed-secrets"
+sealed_secrets_key_file: "{{ sealed_secrets_dir }}/{{ sealed_secrets_cluster_name }}.key"
+sealed_secrets_cert_file: "{{ sealed_secrets_dir }}/{{ sealed_secrets_cluster_name }}.crt"
+sealed_secrets_valid_days: 3650
+
+# Must match the namespace of the Application in the GitOps repository.
+sealed_secrets_namespace: sealed-secrets
+sealed_secrets_secret: sealed-secrets-key-ansible

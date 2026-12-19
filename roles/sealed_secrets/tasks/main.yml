@@ -1,0 +1,158 @@
+---
+# The controller (via Argo CD) uses this namespace later; creating it now is fine.
+- name: Create the namespace {{ sealed_secrets_namespace }}
+  kubernetes.core.k8s:
+    api_version: v1
+    kind: Namespace
+    name: "{{ sealed_secrets_namespace }}"
+    state: present
+
+# --- Never replace a key: that makes all sealed secrets unreadable ----------
+- name: Look for the key in the cluster
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ sealed_secrets_namespace }}"
+    name: "{{ sealed_secrets_secret }}"
+  register: sealed_secrets_current
+  no_log: true
+
+- name: Look for the key on your computer
+  ansible.builtin.stat:
+    path: "{{ sealed_secrets_key_file }}"
+  register: sealed_secrets_local_key
+  delegate_to: localhost
+  become: false
+
+- name: Compare the key in the cluster with the key on your computer
+  ansible.builtin.set_fact:
+    sealed_secrets_same_key: >-
+      {{ sealed_secrets_current.resources | length == 0 or
+         (sealed_secrets_local_key.stat.exists and
+          (sealed_secrets_current.resources[0].data['tls.key'] | b64decode | trim) ==
+          (lookup('ansible.builtin.file', sealed_secrets_key_file, errors='ignore') | default('', true) | trim)) }}
+  no_log: true
+
+- name: Check that the cluster does not have another key
+  ansible.builtin.assert:
+    that: sealed_secrets_same_key | bool
+    quiet: true
+    fail_msg: >-
+      The cluster already has a Sealed Secrets key, but {{ sealed_secrets_key_file }} is missing or different.
+      Restore that file from your backup and run this playbook again.
+
+# --- Key pair on your computer (only created when it does not exist yet) ----
+- name: Create the key pair on your computer
+  delegate_to: localhost
+  become: false
+  run_once: true
+  block:
+    - name: Create the folder for the key
+      ansible.builtin.file:
+        path: "{{ sealed_secrets_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Look for an existing certificate
+      ansible.builtin.stat:
+        path: "{{ sealed_secrets_cert_file }}"
+      register: sealed_secrets_local_cert
+
+    - name: Create the private key
+      community.crypto.openssl_privatekey:
+        path: "{{ sealed_secrets_key_file }}"
+        type: RSA   # required by Sealed Secrets
+        size: 4096
+        mode: "0600"
+      when: not sealed_secrets_local_key.stat.exists
+
+    - name: Create the signing request
+      community.crypto.openssl_csr_pipe:
+        privatekey_path: "{{ sealed_secrets_key_file }}"
+        common_name: "sealed-secrets-{{ sealed_secrets_cluster_name }}"
+        use_common_name_for_san: false
+      register: sealed_secrets_csr
+      when: not sealed_secrets_local_cert.stat.exists
+
+    - name: Create the certificate (the public key for kubeseal)
+      community.crypto.x509_certificate:
+        path: "{{ sealed_secrets_cert_file }}"
+        csr_content: "{{ sealed_secrets_csr.csr }}"
+        privatekey_path: "{{ sealed_secrets_key_file }}"
+        provider: selfsigned
+        selfsigned_not_after: "+{{ sealed_secrets_valid_days }}d"
+        mode: "0644"
+      when: not sealed_secrets_local_cert.stat.exists
+
+    - name: Read the public key of the private key
+      community.crypto.openssl_privatekey_info:
+        path: "{{ sealed_secrets_key_file }}"
+      register: sealed_secrets_key_info
+      no_log: true
+
+    - name: Read the public key of the certificate
+      community.crypto.x509_certificate_info:
+        path: "{{ sealed_secrets_cert_file }}"
+      register: sealed_secrets_cert_info
+
+    - name: "Test: the key and the certificate belong together"
+      ansible.builtin.assert:
+        that: sealed_secrets_key_info.public_key_fingerprints.sha256 == sealed_secrets_cert_info.public_key_fingerprints.sha256
+        quiet: true
+        fail_msg: "{{ sealed_secrets_cert_file }} does not belong to the key. Delete only the .crt file and run this playbook again."
+
+# --- Key in the cluster -----------------------------------------------------
+- name: Store the key as secret {{ sealed_secrets_secret }}
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      type: kubernetes.io/tls
+      metadata:
+        name: "{{ sealed_secrets_secret }}"
+        namespace: "{{ sealed_secrets_namespace }}"
+        labels:
+          sealedsecrets.bitnami.com/sealed-secrets-key: active   # the controller looks for this label
+      data:
+        tls.crt: "{{ lookup('ansible.builtin.file', sealed_secrets_cert_file) | b64encode }}"
+        tls.key: "{{ lookup('ansible.builtin.file', sealed_secrets_key_file) | b64encode }}"
+  register: sealed_secrets_stored
+  no_log: true
+
+# The controller reads its keys only at start. Normally it is not there yet.
+- name: Look for a running controller
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: "{{ sealed_secrets_namespace }}"
+    label_selectors:
+      - app.kubernetes.io/name=sealed-secrets
+  register: sealed_secrets_pods
+
+- name: Restart a running controller after a new key  # noqa: no-handler (must run before the test)
+  kubernetes.core.k8s:
+    kind: Pod
+    namespace: "{{ sealed_secrets_namespace }}"
+    name: "{{ item }}"
+    state: absent
+  loop: "{{ sealed_secrets_pods.resources | map(attribute='metadata.name') | list }}"
+  when: sealed_secrets_stored is changed
+
+- name: "Test: the cluster holds the key of your computer"
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ sealed_secrets_namespace }}"
+    name: "{{ sealed_secrets_secret }}"
+  register: sealed_secrets_k8s
+  no_log: true
+  failed_when: >-
+    sealed_secrets_k8s.resources | length == 0 or
+    (sealed_secrets_k8s.resources[0].data['tls.key'] | b64decode | trim) !=
+    (lookup('ansible.builtin.file', sealed_secrets_key_file) | trim)
+
+- name: Show what to do next
+  ansible.builtin.debug:
+    msg:
+      - "Secret key: {{ sealed_secrets_key_file }} (back it up now, for example in KeePassXC)"
+      - "Public certificate: copy it to the GitOps repository, kubeseal encrypts with it:"
+      - "  cp {{ sealed_secrets_cert_file }} ../rpi-k8s-platform-apps-with-gitops/apps/sealed-secrets/cert-{{ sealed_secrets_cluster_name }}.pem"
+      - "Then let Argo CD install the Sealed Secrets controller from the GitOps repository."
