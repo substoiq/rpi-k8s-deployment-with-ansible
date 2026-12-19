@@ -45,18 +45,39 @@
     server_side_apply:
       field_manager: ansible
 
-- name: "Test: the root Application is Synced and Healthy"
-  kubernetes.core.k8s_info:
-    api_version: argoproj.io/v1alpha1
-    kind: Application
-    namespace: "{{ argocd_namespace }}"
-    name: root
-  register: argocd_root
-  until:
-    - (argocd_root.resources[0].status.sync.status | default('')) == 'Synced'
-    - (argocd_root.resources[0].status.health.status | default('')) == 'Healthy'
-  retries: 30
-  delay: 10
+# The root Application is Healthy when every app is Healthy. On a new cluster
+# that takes a while: all images are downloaded, one sync wave after the other.
+- name: Wait for the apps
+  block:
+    - name: "Test: the root Application and all apps are Healthy"
+      kubernetes.core.k8s_info:
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: "{{ argocd_namespace }}"
+        name: root
+      register: argocd_root
+      until:
+        - (argocd_root.resources[0].status.sync.status | default('')) == 'Synced'
+        - (argocd_root.resources[0].status.health.status | default('')) == 'Healthy'
+      retries: "{{ (argocd_git_timeout_minutes | int) * 6 }}"
+      delay: 10
+
+  rescue:
+    - name: Read the state of all apps
+      kubernetes.core.k8s_info:
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: "{{ argocd_namespace }}"
+      register: argocd_apps
+
+    - name: Report the apps that are not ready
+      ansible.builtin.fail:
+        msg: |
+          Not every app was Synced and Healthy within {{ argocd_git_timeout_minutes }} minutes. Argo CD keeps trying.
+          {% for app in argocd_apps.resources %}
+          {{ app.metadata.name }}: {{ app.status.sync.status | default('Unknown') }}, {{ app.status.health.status | default('Unknown') }}
+          {% endfor %}
+          Apps of a later sync wave are missing here until the earlier ones are Healthy.
 
 - name: Show the GitOps connection
   ansible.builtin.debug:

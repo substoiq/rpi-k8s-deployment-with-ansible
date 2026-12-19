@@ -25,6 +25,33 @@
     server_side_apply:
       field_manager: ansible
 
+# The root Application creates the apps in the order of their sync waves. Argo
+# CD only waits for an app to be Healthy before it starts the next wave when it
+# knows how to read the health of an Application; that check is off by default.
+# The Lua code comes from the Argo CD documentation (Resource Health).
+# Argo CD reads this setting without a restart.
+- name: Let sync waves wait until the apps are Healthy
+  kubernetes.core.k8s:
+    state: patched
+    kind: ConfigMap
+    namespace: "{{ argocd_namespace }}"
+    name: argocd-cm
+    definition:
+      data:
+        resource.customizations.health.argoproj.io_Application: |
+          hs = {}
+          hs.status = "Progressing"
+          hs.message = ""
+          if obj.status ~= nil then
+            if obj.status.health ~= nil then
+              hs.status = obj.status.health.status
+              if obj.status.health.message ~= nil then
+                hs.message = obj.status.health.message
+              end
+            end
+          end
+          return hs
+
 # argocd-server reads its certificate (secret argocd-server-tls, made by
 # cert-manager via the GitOps repository) only at start. Reloader restarts it
 # when that secret changes. Without Reloader this annotation does nothing.

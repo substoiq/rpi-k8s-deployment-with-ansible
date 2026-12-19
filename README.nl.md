@@ -121,7 +121,7 @@ Elke rol behalve `k8s` hangt af van `k8s` (`meta/main.yml`), zodat de gedeelde d
 
 ## Wat er in één run van site.yml gebeurt
 
-1. **Controle** (alle nodes): inventory compleet, versies van Kubernetes en CRI-O passen bij elkaar, een al geïnstalleerde Kubernetes heeft de versie van `k8s_version`, hostnaam gelijk aan de inventory, 64-bit Raspberry Pi OS (Trixie op de control plane).
+1. **Controle** (alle nodes): inventory compleet, API-naam ingevuld (nieuw cluster), versies van Kubernetes en CRI-O passen bij elkaar, een al geïnstalleerde Kubernetes heeft de versie van `k8s_version`, hostnaam gelijk aan de inventory, 64-bit Raspberry Pi OS (Trixie op de control plane).
 2. **Voorbereiden** (alle nodes, rol `node`): `/etc/hosts`, OS-upgrade, memory-cgroup, swap uit, kernelmodules, kubeadm-tools, CRI-O. Daarna een **herstart** als een wijziging dat nodig heeft, en een controle of de node klaar is (swap uit, memory-cgroup, CRI-O draait).
 3. **Cluster aanmaken** (control plane, rollen `control_plane` en `canal`): `kubeadm init`, kubectl-toegang, Canal.
 4. **Joinen** (workers, rol `worker`): er wordt alleen een join-token aangemaakt als er nog een worker moet joinen.
@@ -170,6 +170,7 @@ Alles in `inventory/` behalve `example.yml` wordt door git genegeerd. Je gebruik
 | `ansible_host` per node | Het vaste IP-adres van de node, of de hostnaam (zie hieronder). |
 | `ansible_user` | De gebruiker die je in Raspberry Pi Imager hebt aangemaakt. |
 | `metallb_ip_range` | Vrije adressen voor LoadBalancer-services, bijvoorbeeld `192.168.100.200-192.168.100.250`. Zelfde netwerk als de nodes, **buiten de DHCP-range** van je router, zonder de router of de nodes. Een tweede cluster in hetzelfde netwerk heeft een andere range nodig. |
+| `k8s_control_plane_endpoint` | Een eigen DNS-naam voor de Kubernetes-API, zonder poort, bijvoorbeeld `k8s-api.home.arpa`. Alleen voor een **nieuw** cluster: kubeadm kan hem later niet toevoegen (zie hieronder). |
 
 **Optioneel** (met hun standaardwaarde):
 
@@ -182,6 +183,15 @@ Alles in `inventory/` behalve `example.yml` wordt door git genegeerd. Je gebruik
 | `node_led_heartbeat_on_login` | `false` | De rode power-LED laten knipperen zolang de admin-gebruiker is ingelogd; LED uit bij het opstarten |
 
 Elke andere waarde uit `roles/*/defaults/main.yml` kun je ook in de inventory overschrijven, bijvoorbeeld `k8s_version`. Waarden uit de inventory winnen altijd van de defaults van de rollen.
+
+### Naam van de Kubernetes-API
+
+Alle nodes en kubeconfig-bestanden bereiken de API via `k8s_control_plane_endpoint` in plaats van het IP-adres van één node.
+Zonder zo'n naam kun je nooit een tweede control-plane-node toevoegen: je zou het cluster opnieuw moeten installeren.
+
+- De nodes vinden de naam in `/etc/hosts` (het playbook zet hem erin), dus het cluster is niet afhankelijk van je DNS.
+- Zet de naam ook in je DNS, met het IP-adres van de control-plane-node, om kubectl op je eigen computer te gebruiken.
+- Een cluster dat zonder deze naam is gemaakt, blijft werken; `site.yml` toont alleen een waarschuwing als de instelling afwijkt.
 
 ### IP-adres of hostnaam in `ansible_host`
 
@@ -269,7 +279,7 @@ kubectl get nodes -o wide
 kubectl -n longhorn-system get svc longhorn-loadbalancer   # adres van de Longhorn-UI
 ```
 
-Wil je kubectl op je eigen computer gebruiken, kopieer dan `~/.kube/config` van de control-plane-node naar `~/.kube/config` op je computer.
+Wil je kubectl op je eigen computer gebruiken, kopieer dan `~/.kube/config` van de control-plane-node naar `~/.kube/config` op je computer. Je computer moet `k8s_control_plane_endpoint` kunnen vinden (stap 3).
 
 ## Stap 6 – Het OS bijwerken
 
@@ -347,7 +357,10 @@ Zet `argocd_git_repo_url` (SSH-URL) in je inventory en draai `argocd.yml` opnieu
 2. toont de publieke key en wacht tot je die in GitHub toevoegt (repository → *Settings → Deploy keys*); alleen de eerste keer,
 3. geeft de private key aan Argo CD (secret `repo-gitops`),
 4. maakt de **root-Application** (app-of-apps) die `clusters/<naam inventory>/` in die repository volgt, met automatisch synchroniseren, prune en self-heal,
-5. test dat de root-Application *Synced* en *Healthy* is.
+5. wacht tot de root-Application en al zijn apps *Synced* en *Healthy* zijn (maximaal `argocd_git_timeout_minutes`, standaard 20).
+
+Het playbook laat Argo CD ook wachten op **sync waves**: de apps van de volgende golf worden pas gemaakt als de apps van de
+vorige golf Healthy zijn. Een app die niet Healthy is, houdt de latere golven dus tegen; de root-Application blijft het proberen.
 
 Daarna voeg je apps toe of wijzig je ze met een commit in de GitOps-repository. MetalLB en Longhorn blijven in `site.yml`.
 
@@ -402,6 +415,7 @@ Elk cluster heeft een eigen paar. Het heeft niets te maken met de root-CA uit st
 | `Missing sudo password` | Je gebruiker heeft een wachtwoord nodig voor `sudo`. Draai met `-K`, of zie *Wachtwoord voor sudo* in stap 4. |
 | `Check that the host name of the node matches the inventory` faalt | De naam in de inventory moet de hostnaam van de node zijn. Pas de inventory aan, of de hostnaam van de node. |
 | `Check the required inventory settings` faalt | `ansible_user` of `metallb_ip_range` ontbreekt in je inventory. |
+| `Check the DNS name of the Kubernetes API` faalt | Nieuw cluster: zet `k8s_control_plane_endpoint` in je inventory, een DNS-naam zonder poort die niet de naam van een node is (stap 3). |
 | `Check that the Kubernetes and CRI-O versions match` faalt | Geef `k8s_version` en `k8s_crio_version` dezelfde minor-versie, bijvoorbeeld allebei `v1.36`. |
 | `Check that the installed Kubernetes version matches k8s_version` faalt | `k8s_version` wijkt af van de versie die op de node draait. Gebruik voor een draaiend cluster `upgrade-kubernetes.yml` (stap 7). |
 | `Check that the control-plane node runs Raspberry Pi OS 13 (Trixie) or newer` faalt | De modules van `kubernetes.core` hebben `python3-kubernetes` 24.2 of nieuwer nodig, en dat heeft Bookworm niet. Installeer Trixie op de control-plane-node. |
@@ -413,7 +427,8 @@ Elk cluster heeft een eigen paar. Het heeft niets te maken met de root-CA uit st
 | `Stop when the preflight check found errors` | Lees de `error:`-lijsten in de uitvoer van de preflight-check; meestal ontbreekt een pakket of `iscsid` op een node. Waarschuwingen (`warn:`) worden getoond, maar stoppen de run niet. De fout `nfs is not loaded` wordt genegeerd als `nfs` in de kernel van elke node is ingebouwd (zoals bij Raspberry Pi OS): het staat dan nooit in `lsmod`, maar NFS werkt wel. |
 | `update.yml` of `upgrade-kubernetes.yml` stopt bij het drainen | Een pod kan niet verhuizen, vaak door een PodDisruptionBudget of een Longhorn-volume waarvan de laatste replica op deze node staat. De node blijft gecordond: los de oorzaak op en draai `update.yml` opnieuw, of `kubectl uncordon <node>`. |
 | `Check the Argo CD settings` faalt | Zet `argocd_ip` in je inventory (stap 8). |
-| `Test: the root Application is Synced and Healthy` faalt | Deploy key niet toegevoegd in GitHub, verkeerde `argocd_git_repo_url`, of de map `clusters/<naam inventory>/` ontbreekt. De webinterface van Argo CD toont de precieze fout bij de Application `root`. |
+| `Test: the root Application and all apps are Healthy` faalt | De melding toont de status van elke app: kijk naar de eerste die niet Healthy is. Helemaal geen apps: deploy key niet toegevoegd in GitHub, verkeerde `argocd_git_repo_url`, of de map `clusters/<naam inventory>/` ontbreekt. |
+| Je hebt een oplossing in `clusters/<cluster>/` gepusht, maar `root` blijft op *Syncing* staan | Hij wacht nog op de app die niet Healthy is, met de oude commit. In de webinterface van Argo CD: open `root`, klik bovenaan op de lopende sync (*Syncing*) en dan op *Terminate*; daarna wordt de nieuwe commit opgepakt. |
 | `Test: the web UI service has address ...` faalt | `argocd_ip` ligt niet in `metallb_ip_range`, of een andere service gebruikt het al. |
 | `Check that the cluster does not have another key` faalt | De sleutel in `local/sealed-secrets/` ontbreekt of is anders dan die in het cluster. Zet `<cluster>.key` terug uit je backup (stap 10). |
 | USB-SSD valt weg | Gebruik de officiële voeding, of een adapter met eigen voeding. |

@@ -121,7 +121,7 @@ Every role except `k8s` depends on `k8s` (`meta/main.yml`), so the shared defaul
 
 ## What happens in one run of site.yml
 
-1. **Check** (all nodes): inventory complete, Kubernetes and CRI-O versions match, an installed Kubernetes has the version of `k8s_version`, host name matches the inventory, 64-bit Raspberry Pi OS (Trixie on the control plane).
+1. **Check** (all nodes): inventory complete, API name set (new cluster), Kubernetes and CRI-O versions match, an installed Kubernetes has the version of `k8s_version`, host name matches the inventory, 64-bit Raspberry Pi OS (Trixie on the control plane).
 2. **Prepare** (all nodes, role `node`): `/etc/hosts`, OS upgrade, memory cgroup, swap off, kernel modules, kubeadm tools, CRI-O. Then a **reboot** when a change needs it, and a check that the node is ready (swap off, memory cgroup, CRI-O running).
 3. **Create the cluster** (control plane, roles `control_plane` and `canal`): `kubeadm init`, kubectl access, Canal.
 4. **Join** (workers, role `worker`): a join token is created only when a worker still has to join.
@@ -170,6 +170,7 @@ Everything in `inventory/` except `example.yml` is ignored by git, so your user 
 | `ansible_host` per node | The fixed IP address of the node, or its host name (see below). |
 | `ansible_user` | The user you created in Raspberry Pi Imager. |
 | `metallb_ip_range` | Free addresses for LoadBalancer services, for example `192.168.100.200-192.168.100.250`. Same network as the nodes, **outside the DHCP range** of your router, without the router or the nodes. A second cluster on the same network needs a different range. |
+| `k8s_control_plane_endpoint` | A DNS name of its own for the Kubernetes API, without a port, for example `k8s-api.home.arpa`. Only for a **new** cluster: kubeadm cannot add it later (see below). |
 
 **Optional** (with their default):
 
@@ -182,6 +183,15 @@ Everything in `inventory/` except `example.yml` is ignored by git, so your user 
 | `node_led_heartbeat_on_login` | `false` | Blink the red power LED while the admin user is logged in; LED off at boot |
 
 Any other value from `roles/*/defaults/main.yml` can be overridden in the inventory as well, for example `k8s_version`. Inventory values always win over role defaults.
+
+### Name of the Kubernetes API
+
+All nodes and kubeconfig files reach the API through `k8s_control_plane_endpoint` instead of the IP address of one node.
+Without such a name you can never add a second control-plane node: you would have to reinstall the cluster.
+
+- The nodes find the name in `/etc/hosts` (the playbook adds it), so the cluster does not depend on your DNS.
+- Add the name to your DNS as well, with the IP address of the control-plane node, to use kubectl on your own computer.
+- A cluster that was created without this name keeps working; `site.yml` only shows a warning when the setting differs.
 
 ### IP address or host name in `ansible_host`
 
@@ -269,7 +279,7 @@ kubectl get nodes -o wide
 kubectl -n longhorn-system get svc longhorn-loadbalancer   # address of the Longhorn UI
 ```
 
-To use kubectl on your own computer, copy `~/.kube/config` from the control-plane node to `~/.kube/config` on your computer.
+To use kubectl on your own computer, copy `~/.kube/config` from the control-plane node to `~/.kube/config` on your computer. Your computer must be able to resolve `k8s_control_plane_endpoint` (step 3).
 
 ## Step 6 – Keep the OS up to date
 
@@ -347,7 +357,10 @@ Set `argocd_git_repo_url` (SSH URL) in your inventory and run `argocd.yml` again
 2. shows the public key and waits until you add it in GitHub (repository → *Settings → Deploy keys*); only the first time,
 3. gives the private key to Argo CD (secret `repo-gitops`),
 4. creates the **root Application** (app-of-apps) that follows `clusters/<inventory name>/` in that repository, with automatic sync, prune and self-heal,
-5. tests that the root Application is *Synced* and *Healthy*.
+5. waits until the root Application and all its apps are *Synced* and *Healthy* (at most `argocd_git_timeout_minutes`, default 20).
+
+The playbook also lets Argo CD wait for **sync waves**: the apps of the next wave are only created when the apps of the
+previous wave are Healthy. An app that is not Healthy therefore holds back the later waves; the root Application keeps trying.
 
 From then on you add or change apps with a commit in the GitOps repository. MetalLB and Longhorn stay in `site.yml`.
 
@@ -402,6 +415,7 @@ Every cluster has its own pair. It has nothing to do with the root CA of step 9,
 | `Missing sudo password` | Your user needs a password for `sudo`. Run with `-K`, or see *Password for sudo* in step 4. |
 | `Check that the host name of the node matches the inventory` fails | The inventory name must be the host name of the node. Change the inventory, or the host name of the node. |
 | `Check the required inventory settings` fails | `ansible_user` or `metallb_ip_range` is missing in your inventory. |
+| `Check the DNS name of the Kubernetes API` fails | New cluster: set `k8s_control_plane_endpoint` in your inventory, a DNS name without a port that is not the name of a node (step 3). |
 | `Check that the Kubernetes and CRI-O versions match` fails | Give `k8s_version` and `k8s_crio_version` the same minor version, for example both `v1.36`. |
 | `Check that the installed Kubernetes version matches k8s_version` fails | `k8s_version` differs from the version that runs on the node. To change the version of a running cluster, use `upgrade-kubernetes.yml` (step 7). |
 | `Check that the control-plane node runs Raspberry Pi OS 13 (Trixie) or newer` fails | The `kubernetes.core` modules need `python3-kubernetes` 24.2 or newer, which Bookworm does not have. Install Trixie on the control-plane node. |
@@ -413,7 +427,8 @@ Every cluster has its own pair. It has nothing to do with the root CA of step 9,
 | `Stop when the preflight check found errors` | Read the `error:` lists in the output of the preflight check; usually a package or `iscsid` is missing on a node. Warnings (`warn:`) are shown but do not stop the run. The error `nfs is not loaded` is ignored when `nfs` is built into the kernel of every node (as on Raspberry Pi OS): it then never shows up in `lsmod`, but NFS works. |
 | `update.yml` or `upgrade-kubernetes.yml` stops at the drain step | A pod cannot be moved, often because of a PodDisruptionBudget or a Longhorn volume with its last replica on this node. The node stays cordoned: fix the cause and run `update.yml` again, or `kubectl uncordon <node>`. |
 | `Check the Argo CD settings` fails | Set `argocd_ip` in your inventory (step 8). |
-| `Test: the root Application is Synced and Healthy` fails | Deploy key not added in GitHub, wrong `argocd_git_repo_url`, or the folder `clusters/<inventory name>/` is missing. The Argo CD web UI shows the exact error at the `root` Application. |
+| `Test: the root Application and all apps are Healthy` fails | The message lists the state of every app: look at the first one that is not Healthy. No apps at all: deploy key not added in GitHub, wrong `argocd_git_repo_url`, or the folder `clusters/<inventory name>/` is missing. |
+| You pushed a fix in `clusters/<cluster>/`, but `root` stays on *Syncing* | It still waits for the app that is not Healthy, with the old commit. In the Argo CD web UI: open `root`, click the running sync (*Syncing*) at the top, then *Terminate*; the new commit is then picked up. |
 | `Test: the web UI service has address ...` fails | `argocd_ip` is not in `metallb_ip_range`, or already used by another service. |
 | `Check that the cluster does not have another key` fails | The key in `local/sealed-secrets/` is missing or differs from the one in the cluster. Restore `<cluster>.key` from your backup (step 10). |
 | USB SSD disconnects | Use the official power supply, or an adapter with its own power. |

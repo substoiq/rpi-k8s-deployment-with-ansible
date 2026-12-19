@@ -14,6 +14,13 @@ k8s_crio_version: "v1.36"
 # --- Cluster ----------------------------------------------------------------
 k8s_pod_network_cidr: "10.244.0.0/16"   # default network of Canal
 
+# DNS name of the Kubernetes API (kubeadm --control-plane-endpoint). Required
+# for a new cluster: set it in the inventory. All nodes and kubeconfig files
+# use this name instead of the IP address of one node, so control-plane nodes
+# can be added later. kubeadm cannot add this name to an existing cluster.
+# The nodes find the name in /etc/hosts (role node).
+k8s_control_plane_endpoint: ""
+
 # --- Admin user on the nodes --------------------------------------------------
 # The user that gets kubectl access (~/.kube/config) and the optional extras.
 k8s_admin_user: "{{ ansible_user }}"

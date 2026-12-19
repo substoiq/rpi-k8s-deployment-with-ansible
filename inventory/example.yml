@@ -16,6 +16,12 @@ k8s_cluster:
     # without the router or the nodes themselves.
     metallb_ip_range: "192.168.100.200-192.168.100.250"
 
+    # DNS name of the Kubernetes API: a free name, without a port. The nodes
+    # find it through /etc/hosts; add it to your DNS (with the address of the
+    # control-plane node) to use kubectl on your own computer. Cannot be
+    # changed after the installation.
+    k8s_control_plane_endpoint: "k8s-api.home.arpa"
+
     # Only for argocd.yml: fixed address of the Argo CD web UI, a free
     # address from metallb_ip_range.
     argocd_ip: "192.168.100.201"

@@ -20,3 +20,10 @@ spec:
     automated:
       prune: true
       selfHeal: true
+    retry:                 # an app that is not Healthy stops the sync: keep trying
+      limit: -1            # no limit
+      refresh: true        # use the newest commit for every attempt
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m

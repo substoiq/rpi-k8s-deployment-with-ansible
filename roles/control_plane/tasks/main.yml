@@ -34,6 +34,7 @@
       --pod-network-cidr={{ k8s_pod_network_cidr }}
       --apiserver-advertise-address={{ control_plane_api_server_ip }}
       --apiserver-bind-port={{ control_plane_port }}
+      --control-plane-endpoint={{ k8s_control_plane_endpoint }}:{{ control_plane_port }}
     creates: "{{ k8s_kubeconfig_admin }}"
 
 - name: Wait until the API server answers
@@ -44,6 +45,27 @@
   until: control_plane_api is succeeded
   retries: 60
   delay: 5
+
+# kubeadm init is skipped on an existing cluster, so a new or changed
+# endpoint in the inventory has no effect there. Say so.
+- name: Read the kubeadm configuration of the cluster
+  kubernetes.core.k8s_info:
+    kind: ConfigMap
+    namespace: kube-system
+    name: kubeadm-config
+  register: control_plane_kubeadm_config
+
+- name: Compare the API endpoint of the cluster with the inventory
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: this cluster was created with API endpoint '{{ control_plane_current_endpoint }}',
+      not '{{ control_plane_wanted_endpoint }}'. The setting k8s_control_plane_endpoint only
+      works when a cluster is created: reinstall the cluster to use it.
+  vars:
+    control_plane_wanted_endpoint: "{{ k8s_control_plane_endpoint ~ ':' ~ control_plane_port if k8s_control_plane_endpoint | length > 0 else '' }}"
+    control_plane_current_endpoint: >-
+      {{ (control_plane_kubeadm_config.resources[0].data.ClusterConfiguration | from_yaml).controlPlaneEndpoint | default('', true) }}
+  when: control_plane_wanted_endpoint != control_plane_current_endpoint
 
 - name: Create the .kube directory of the admin user
   ansible.builtin.file:

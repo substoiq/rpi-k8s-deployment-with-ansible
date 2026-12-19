@@ -12,3 +12,7 @@ overdracht-k8s-blue-platform.md
 
 # Ansible runtime files
 *.retry
+
+# Local tool files
+CLAUDE.*
+.claude/

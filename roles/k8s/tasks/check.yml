@@ -22,6 +22,28 @@
     quiet: true
   run_once: true
 
+# kubeadm cannot add the endpoint later, so a new cluster must have one. A
+# cluster that already exists is left alone.
+- name: Check whether the cluster already exists
+  ansible.builtin.stat:
+    path: "{{ k8s_kubeconfig_admin }}"
+  register: k8s_admin_conf
+  when: inventory_hostname in groups['k8s_control_plane']
+
+- name: Check the DNS name of the Kubernetes API
+  ansible.builtin.assert:
+    that: >-
+      k8s_control_plane_endpoint is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*$')
+      and k8s_control_plane_endpoint is not match('^[0-9.]+$')
+      and k8s_control_plane_endpoint not in groups['k8s_cluster']
+      or (k8s_control_plane_endpoint | length == 0 and k8s_admin_conf.stat.exists)
+    fail_msg: >-
+      Set k8s_control_plane_endpoint in your inventory to a DNS name of its own for
+      the Kubernetes API, without a port, for example k8s-api.home.arpa (see
+      inventory/example.yml). It cannot be added after the installation.
+    quiet: true
+  when: inventory_hostname in groups['k8s_control_plane']
+
 # site.yml installs k8s_version. On a node that already runs another minor
 # version, the cluster must be upgraded with upgrade-kubernetes.yml instead.
 - name: Get the installed kubelet version (if any)
