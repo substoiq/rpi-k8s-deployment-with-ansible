@@ -380,10 +380,16 @@ GitOps-repository, zijn sleutel komt van Ansible. Draai dit **voordat** de contr
 ansible-playbook -i inventory/<cluster>.yml sealed-secrets-key.yml
 ```
 
-- De eerste run maakt een sleutel voor **dit cluster** op je computer, in `local/sealed-secrets/` (genegeerd door git):
-  `<cluster>.key` (geheim) en `<cluster>.crt` (publiek). Elk cluster heeft een eigen sleutel.
-- De sleutel komt als secret `sealed-secrets-key-ansible` in namespace `sealed-secrets`.
-- Kopieer het `.crt`-bestand naar de GitOps-repository; het playbook toont het commando. `kubeseal` versleutelt ermee.
+De eerste run maakt twee bestanden voor **dit cluster** op je computer, in `local/sealed-secrets/` (genegeerd door git):
+
+| Bestand | Wat | Waarvoor | In Git? |
+|---|---|---|---|
+| `<cluster>.key` | **Private key, geheim** | Ontsleutelen | Nooit |
+| `<cluster>.crt` | Publiek certificaat, niet geheim | Alleen versleutelen | Ja: kopieer het naar de GitOps-repository als `cert-<cluster>.pem` (het playbook toont het commando) |
+
+Elk cluster heeft een eigen paar. Het heeft niets te maken met de root-CA uit stap 9; die is voor https.
+
+- De sleutel komt in het cluster als secret `sealed-secrets-key-ansible` in namespace `sealed-secrets`.
 - **Maak meteen een backup van het `.key`-bestand**, bijvoorbeeld als bijlage in KeePassXC. Zonder die sleutel zijn na
   een herinstallatie alle versleutelde secrets in Git onleesbaar. Het playbook vervangt nooit een sleutel: heeft het
   cluster er een en je computer niet, dan stopt het.

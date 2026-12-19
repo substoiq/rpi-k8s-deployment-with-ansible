@@ -380,10 +380,16 @@ Argo CD, its key comes from Ansible. Run this **before** the controller arrives:
 ansible-playbook -i inventory/<cluster>.yml sealed-secrets-key.yml
 ```
 
-- The first run creates a key for **this cluster** on your computer, in `local/sealed-secrets/` (ignored by git):
-  `<cluster>.key` (secret) and `<cluster>.crt` (public). Every cluster has its own key.
-- The key is stored as secret `sealed-secrets-key-ansible` in namespace `sealed-secrets`.
-- Copy the `.crt` file to the GitOps repository; the playbook shows the command. `kubeseal` encrypts with it.
+The first run creates two files for **this cluster** on your computer, in `local/sealed-secrets/` (ignored by git):
+
+| File | What | Used to | In Git? |
+|---|---|---|---|
+| `<cluster>.key` | **Private key, secret** | Decrypt | Never |
+| `<cluster>.crt` | Public certificate, not secret | Encrypt only | Yes: copy it to the GitOps repository as `cert-<cluster>.pem` (the playbook shows the command) |
+
+Every cluster has its own pair. It has nothing to do with the root CA of step 9, which is for https.
+
+- The key is stored in the cluster as secret `sealed-secrets-key-ansible` in namespace `sealed-secrets`.
 - **Back up the `.key` file right away**, for example as an attachment in KeePassXC. Without it, all sealed secrets in
   Git are unreadable after a reinstall. The playbook never replaces a key: if the cluster has a key and your computer
   does not, it stops.
