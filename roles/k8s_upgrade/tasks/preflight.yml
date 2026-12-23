@@ -1,0 +1,65 @@
+---
+# Runs on the control-plane node before anything is changed.
+# Kubernetes can only be upgraded one minor version at a time.
+- name: Check that the Kubernetes and CRI-O versions match
+  ansible.builtin.assert:
+    that: k8s_version.split('.')[:2] == k8s_crio_version.split('.')[:2]
+    fail_msg: "k8s_version ({{ k8s_version }}) and k8s_crio_version ({{ k8s_crio_version }}) must have the same minor version."
+    quiet: true
+
+- name: Check that all nodes are Ready
+  ansible.builtin.import_role:
+    name: k8s
+    tasks_from: wait_for_nodes
+
+- name: Get the version of the cluster
+  kubernetes.core.k8s_cluster_info:
+  register: k8s_upgrade_cluster_info
+
+- name: Get the kubelet version of every node
+  kubernetes.core.k8s_info:
+    kind: Node
+  register: k8s_upgrade_nodes
+
+- name: Determine the current and the target version
+  ansible.builtin.set_fact:
+    k8s_upgrade_current_version: "{{ k8s_upgrade_cluster_info.version.server.kubernetes.gitVersion }}"
+    k8s_upgrade_current_minor: "{{ k8s_upgrade_cluster_info.version.server.kubernetes.gitVersion.split('.')[1] | int }}"
+    k8s_upgrade_target_minor: "{{ k8s_version.split('.')[1] | int }}"
+    k8s_upgrade_kubelet_minors: >-
+      {{ k8s_upgrade_nodes.resources
+         | map(attribute='status.nodeInfo.kubeletVersion')
+         | map('split', '.') | map(attribute=1) | map('int') | list }}
+
+# Same minor version: the newest patch release is installed. One minor
+# version higher: a minor upgrade. A higher step is not supported by kubeadm.
+- name: Check that the target is the same or the next minor version
+  ansible.builtin.assert:
+    that: >-
+      k8s_upgrade_target_minor | int in
+      [k8s_upgrade_current_minor | int, k8s_upgrade_current_minor | int + 1]
+    fail_msg: >-
+      The cluster runs {{ k8s_upgrade_current_version }}, k8s_version is {{ k8s_version }}.
+      Kubernetes can only be upgraded one minor version at a time: set k8s_version
+      and k8s_crio_version to v1.{{ k8s_upgrade_current_minor | int + 1 }} and run
+      this playbook once per minor version.
+    quiet: true
+
+# After an interrupted upgrade some nodes may still run the previous minor
+# version: running this playbook again finishes the upgrade.
+- name: Check that every node runs the target or the previous minor version
+  ansible.builtin.assert:
+    that: >-
+      k8s_upgrade_kubelet_minors | min >= k8s_upgrade_target_minor | int - 1
+    fail_msg: >-
+      Some nodes run a kubelet that is more than one minor version older than
+      {{ k8s_version }}: {{ k8s_upgrade_nodes.resources
+      | map(attribute='status.nodeInfo.kubeletVersion') | list }}.
+    quiet: true
+
+- name: Show the planned upgrade
+  ansible.builtin.debug:
+    msg: >-
+      The cluster runs {{ k8s_upgrade_current_version }}. It will be upgraded to
+      the newest {{ k8s_version }} release (with CRI-O {{ k8s_crio_version }}),
+      the control-plane node first and then the workers one by one.

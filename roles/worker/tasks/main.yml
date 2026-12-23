@@ -1,0 +1,50 @@
+---
+# Join the worker nodes to the cluster. A join token is only created when at
+# least one worker still has to join; it is valid for one hour and only kept
+# in memory. Run with -e show_secrets=true to see it in the output.
+# With --limit on the workers only, the control-plane play does not run.
+# Stop with a clear message when the cluster does not exist yet.
+- name: Check that the control-plane node is initialised
+  ansible.builtin.stat:
+    path: "{{ k8s_kubeconfig_admin }}"
+  delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+  run_once: true
+  register: worker_control_plane_admin_conf
+
+- name: Stop when the cluster does not exist yet
+  ansible.builtin.assert:
+    that: worker_control_plane_admin_conf.stat.exists
+    fail_msg: >-
+      The control-plane node {{ groups['k8s_control_plane'][0] }} is not initialised
+      yet. Run site.yml for the whole cluster first (without --limit).
+    quiet: true
+  run_once: true
+
+- name: Check whether this worker has already joined
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: worker_kubelet_conf
+
+- name: Create a join command on the control-plane node
+  ansible.builtin.command: kubeadm token create --ttl 1h --print-join-command
+  delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+  run_once: true
+  register: worker_join_command
+  changed_when: true
+  no_log: "{{ not (show_secrets | default(false) | bool) }}"
+  when: >-
+    ansible_play_hosts
+    | map('extract', hostvars, ['worker_kubelet_conf', 'stat', 'exists'])
+    | reject | list | length > 0
+
+- name: Enable kubelet
+  ansible.builtin.systemd_service:
+    name: kubelet
+    enabled: true
+
+- name: Join the cluster
+  ansible.builtin.command:
+    cmd: "{{ worker_join_command.stdout }}"
+  when: not worker_kubelet_conf.stat.exists
+  changed_when: true
+  no_log: "{{ not (show_secrets | default(false) | bool) }}"

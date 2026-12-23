@@ -1,0 +1,133 @@
+---
+# Argo CD from the official manifest (argocd_version), with the web UI on a
+# fixed MetalLB address (argocd_ip). Tests are in test.yml.
+
+- name: Check the Argo CD settings
+  ansible.builtin.assert:
+    that: argocd_ip | default('') | length > 0
+    fail_msg: "Set argocd_ip in your inventory: a free address from metallb_ip_range (see inventory/example.yml)."
+    quiet: true
+
+- name: Create the namespace {{ argocd_namespace }}
+  kubernetes.core.k8s:
+    api_version: v1
+    kind: Namespace
+    name: "{{ argocd_namespace }}"
+    state: present
+
+# The manifest has no namespace in it: the namespace parameter adds it to
+# every namespaced resource. Server-side apply is needed for the large CRDs.
+- name: Install Argo CD {{ argocd_version }}
+  kubernetes.core.k8s:
+    src: "{{ argocd_manifest_url }}"
+    namespace: "{{ argocd_namespace }}"
+    state: present
+    server_side_apply:
+      field_manager: ansible
+
+# The root Application creates the apps in the order of their sync waves. Argo
+# CD only waits for an app to be Healthy before it starts the next wave when it
+# knows how to read the health of an Application; that check is off by default.
+# The Lua code comes from the Argo CD documentation (Resource Health).
+# Argo CD reads this setting without a restart.
+- name: Let sync waves wait until the apps are Healthy
+  kubernetes.core.k8s:
+    state: patched
+    kind: ConfigMap
+    namespace: "{{ argocd_namespace }}"
+    name: argocd-cm
+    definition:
+      data:
+        resource.customizations.health.argoproj.io_Application: |
+          hs = {}
+          hs.status = "Progressing"
+          hs.message = ""
+          if obj.status ~= nil then
+            if obj.status.health ~= nil then
+              hs.status = obj.status.health.status
+              if obj.status.health.message ~= nil then
+                hs.message = obj.status.health.message
+              end
+            end
+          end
+          return hs
+
+# argocd-server reads its certificate (secret argocd-server-tls, made by
+# cert-manager via the GitOps repository) only at start. Reloader restarts it
+# when that secret changes. Without Reloader this annotation does nothing.
+- name: Restart argocd-server when its certificate changes (Reloader)
+  kubernetes.core.k8s:
+    state: patched
+    kind: Deployment
+    namespace: "{{ argocd_namespace }}"
+    name: argocd-server
+    definition:
+      metadata:
+        annotations:
+          secret.reloader.stakater.com/reload: argocd-server-tls
+
+- name: Wait for the Argo CD deployments
+  kubernetes.core.k8s_info:
+    kind: Deployment
+    namespace: "{{ argocd_namespace }}"
+    name: "{{ item }}"
+    wait: true
+    wait_timeout: 600
+  loop:
+    - argocd-redis
+    - argocd-repo-server
+    - argocd-server
+    - argocd-dex-server
+    - argocd-applicationset-controller
+    - argocd-notifications-controller
+
+- name: Wait for the Argo CD application controller
+  kubernetes.core.k8s_info:
+    kind: StatefulSet
+    namespace: "{{ argocd_namespace }}"
+    name: argocd-application-controller
+    wait: true
+    wait_timeout: 600
+
+- name: Apply the LoadBalancer service for the web UI
+  kubernetes.core.k8s:
+    template: argocd-server-lb.yaml.j2
+    state: present
+    server_side_apply:
+      field_manager: ansible
+
+# Argo CD creates this secret once, at the first start. It stays until you
+# delete it (recommended after you changed the password).
+- name: Read the initial admin password
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ argocd_namespace }}"
+    name: argocd-initial-admin-secret
+  register: argocd_initial_secret
+  no_log: true
+
+- name: Store the admin password on your computer
+  when: argocd_initial_secret.resources | length > 0
+  delegate_to: localhost
+  become: false
+  run_once: true
+  block:
+    - name: Create the local directory
+      ansible.builtin.file:
+        path: "{{ argocd_local_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Write the admin password file
+      ansible.builtin.copy:
+        content: "{{ argocd_initial_secret.resources[0].data.password | b64decode }}\n"
+        dest: "{{ argocd_admin_password_file }}"
+        mode: "0600"
+      no_log: true
+
+- name: Include the tests
+  ansible.builtin.include_tasks: test.yml
+
+- name: Connect Argo CD to the GitOps repository
+  ansible.builtin.include_tasks: git.yml
+  when: argocd_git_repo_url | length > 0

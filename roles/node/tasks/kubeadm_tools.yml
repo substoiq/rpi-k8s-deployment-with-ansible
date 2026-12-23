@@ -1,0 +1,20 @@
+---
+# kubeadm, kubelet and kubectl, from the repository of k8s_version.
+- name: Install kubeadm, kubelet and kubectl
+  ansible.builtin.apt:
+    name:
+      - kubelet
+      - kubeadm
+      - kubectl
+    state: present
+
+# On hold: they are only upgraded by upgrade-kubernetes.yml, never by an
+# ordinary OS upgrade (update.yml).
+- name: Hold the Kubernetes packages
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop:
+    - kubelet
+    - kubeadm
+    - kubectl

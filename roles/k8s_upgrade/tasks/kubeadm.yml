@@ -1,0 +1,37 @@
+---
+# Switch this node to the repositories of the target version and upgrade
+# kubeadm to its newest patch release.
+- name: Switch the package repositories to {{ k8s_version }}
+  ansible.builtin.include_role:
+    name: node
+    tasks_from: repositories
+
+- name: Release the hold on kubeadm
+  ansible.builtin.dpkg_selections:
+    name: kubeadm
+    selection: install
+
+- name: Upgrade kubeadm to the newest release of {{ k8s_version }}
+  ansible.builtin.apt:
+    name: kubeadm
+    state: latest   # noqa package-latest -- the newest patch release of the target minor version is wanted here
+
+- name: Hold kubeadm again
+  ansible.builtin.dpkg_selections:
+    name: kubeadm
+    selection: hold
+
+- name: Get the kubeadm version
+  ansible.builtin.command: kubeadm version -o short
+  register: k8s_upgrade_kubeadm
+  changed_when: false
+
+- name: Get the kubelet version
+  ansible.builtin.command: kubelet --version
+  register: k8s_upgrade_kubelet
+  changed_when: false
+
+- name: Remember the versions of this node
+  ansible.builtin.set_fact:
+    k8s_upgrade_kubeadm_version: "{{ k8s_upgrade_kubeadm.stdout | trim }}"
+    k8s_upgrade_kubelet_version: "{{ k8s_upgrade_kubelet.stdout.split()[-1] }}"

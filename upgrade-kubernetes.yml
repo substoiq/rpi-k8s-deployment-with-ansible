@@ -1,0 +1,59 @@
+---
+# Upgrade Kubernetes (and CRI-O) on a running cluster with kubeadm.
+# This is separate from the installation (site.yml):
+#   1. Set k8s_version and k8s_crio_version to the next minor version, in
+#      your inventory or in roles/k8s/defaults/main.yml.
+#   2. ansible-playbook -i inventory/<cluster>.yml upgrade-kubernetes.yml
+# Kubernetes can only be upgraded one minor version at a time. With the same
+# minor version, the newest patch release is installed.
+# The control-plane node is upgraded first, then the workers one by one; the
+# run stops at the first node that fails. Running it again after a failure
+# continues where it stopped.
+
+- name: Check that the upgrade is possible
+  hosts: k8s_control_plane
+  become: true
+  any_errors_fatal: true
+  environment:
+    K8S_AUTH_KUBECONFIG: "{{ k8s_kubeconfig_admin }}"   # used by kubernetes.core
+  tasks:
+    - name: Check the cluster and the target version
+      ansible.builtin.import_role:
+        name: k8s_upgrade
+        tasks_from: preflight
+
+- name: Upgrade the control-plane node
+  hosts: k8s_control_plane
+  become: true
+  any_errors_fatal: true
+  environment:
+    K8S_AUTH_KUBECONFIG: "{{ k8s_kubeconfig_admin }}"
+  tasks:
+    - name: Upgrade the control plane
+      ansible.builtin.import_role:
+        name: k8s_upgrade
+        tasks_from: control_plane
+
+- name: Upgrade the worker nodes one by one
+  hosts: k8s_workers
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  environment:
+    K8S_AUTH_KUBECONFIG: "{{ k8s_kubeconfig_admin }}"
+  tasks:
+    - name: Upgrade the worker
+      ansible.builtin.import_role:
+        name: k8s_upgrade
+        tasks_from: worker
+
+- name: Show the result
+  hosts: k8s_control_plane
+  become: true
+  environment:
+    K8S_AUTH_KUBECONFIG: "{{ k8s_kubeconfig_admin }}"
+  tasks:
+    - name: Show the versions of the nodes
+      ansible.builtin.import_role:
+        name: k8s_upgrade
+        tasks_from: summary

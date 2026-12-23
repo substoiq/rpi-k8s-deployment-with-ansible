@@ -1,0 +1,86 @@
+---
+# Connect Argo CD to the GitOps repository (app-of-apps):
+# deploy key on your computer -> repository secret -> root Application that
+# follows argocd_git_path. Everything below that folder is managed by Argo CD.
+
+- name: Create the deploy key on your computer
+  ansible.builtin.command:
+    cmd: >-
+      ssh-keygen -t ed25519 -N "" -C "argocd-{{ argocd_cluster_name }}"
+      -f "{{ argocd_git_deploy_key_file }}"
+    creates: "{{ argocd_git_deploy_key_file }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  register: argocd_deploy_key
+
+# Only after a new key: GitHub must know the public key before Argo CD can read.
+- name: Wait until the deploy key is added to GitHub  # noqa: no-handler (must run before the next tasks)
+  ansible.builtin.pause:
+    prompt: |
+
+      Add this public key as a deploy key (read-only) to the repository:
+        GitHub -> {{ argocd_git_repo_url }} -> Settings -> Deploy keys -> Add deploy key
+      Title: argocd-{{ argocd_cluster_name }}
+
+      {{ lookup('ansible.builtin.file', argocd_git_deploy_key_file ~ '.pub') }}
+
+      Press Enter when done (Ctrl+C, A to stop)
+  when: argocd_deploy_key is changed
+
+- name: Apply the repository secret
+  kubernetes.core.k8s:
+    template: argocd-repo-secret.yaml.j2
+    state: present
+    server_side_apply:
+      field_manager: ansible
+  vars:
+    argocd_git_private_key: "{{ lookup('ansible.builtin.file', argocd_git_deploy_key_file) }}"
+  no_log: true
+
+- name: Apply the root Application
+  kubernetes.core.k8s:
+    template: argocd-root-app.yaml.j2
+    state: present
+    server_side_apply:
+      field_manager: ansible
+
+# The root Application is Healthy when every app is Healthy. On a new cluster
+# that takes a while: all images are downloaded, one sync wave after the other.
+- name: Wait for the apps
+  block:
+    - name: "Test: the root Application and all apps are Healthy"
+      kubernetes.core.k8s_info:
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: "{{ argocd_namespace }}"
+        name: root
+      register: argocd_root
+      until:
+        - (argocd_root.resources[0].status.sync.status | default('')) == 'Synced'
+        - (argocd_root.resources[0].status.health.status | default('')) == 'Healthy'
+      retries: "{{ (argocd_git_timeout_minutes | int) * 6 }}"
+      delay: 10
+
+  rescue:
+    - name: Read the state of all apps
+      kubernetes.core.k8s_info:
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: "{{ argocd_namespace }}"
+      register: argocd_apps
+
+    - name: Report the apps that are not ready
+      ansible.builtin.fail:
+        msg: |
+          Not every app was Synced and Healthy within {{ argocd_git_timeout_minutes }} minutes. Argo CD keeps trying.
+          {% for app in argocd_apps.resources %}
+          {{ app.metadata.name }}: {{ app.status.sync.status | default('Unknown') }}, {{ app.status.health.status | default('Unknown') }}
+          {% endfor %}
+          Apps of a later sync wave are missing here until the earlier ones are Healthy.
+
+- name: Show the GitOps connection
+  ansible.builtin.debug:
+    msg:
+      - "Argo CD follows {{ argocd_git_repo_url }} ({{ argocd_git_revision }}), folder {{ argocd_git_path }}"
+      - "Add or change apps with a commit in that folder; Argo CD syncs them by itself."

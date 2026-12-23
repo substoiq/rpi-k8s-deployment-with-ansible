@@ -1,0 +1,11 @@
+---
+# One root CA for all clusters, on your computer. Keep a backup of this
+# folder: it holds the private key. Trust ca.crt once on your computer.
+cluster_ca_dir: "{{ playbook_dir }}/local/ca"
+cluster_ca_common_name: "Homelab Root CA"
+cluster_ca_valid_days: 3650
+
+# Secret in the cluster; the ClusterIssuer homelab-ca in the GitOps
+# repository refers to it.
+cluster_ca_namespace: cert-manager
+cluster_ca_secret: homelab-root-ca

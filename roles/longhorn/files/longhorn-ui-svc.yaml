@@ -1,0 +1,21 @@
+# LoadBalancer service for the Longhorn UI: MetalLB gives it an address
+# from the pool. Find it with: kubectl -n longhorn-system get svc longhorn-loadbalancer
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/name: longhorn
+    app.kubernetes.io/instance: longhorn
+    app: longhorn-ui
+  name: longhorn-loadbalancer
+  namespace: longhorn-system
+spec:
+  type: LoadBalancer
+  selector:
+    app: longhorn-ui
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

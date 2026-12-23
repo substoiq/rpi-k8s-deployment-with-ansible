@@ -1,0 +1,20 @@
+---
+# Wait until every node of the inventory is registered and Ready.
+- name: Wait until all nodes are registered in the cluster
+  kubernetes.core.k8s_info:
+    kind: Node
+  register: k8s_cluster_nodes
+  until: k8s_cluster_nodes.resources | length >= groups['k8s_cluster'] | length
+  retries: 60
+  delay: 10
+
+- name: Wait until all nodes are Ready
+  kubernetes.core.k8s_info:
+    kind: Node
+    name: "{{ item }}"
+    wait: true
+    wait_condition:
+      type: Ready
+      status: "True"
+    wait_timeout: 900
+  loop: "{{ groups['k8s_cluster'] }}"

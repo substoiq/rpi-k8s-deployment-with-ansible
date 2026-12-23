@@ -1,0 +1,7 @@
+---
+# Allow pods on this node (inventory_hostname) again after a drain.
+- name: Uncordon node {{ inventory_hostname }}
+  kubernetes.core.k8s_drain:
+    name: "{{ inventory_hostname }}"
+    state: uncordon
+  delegate_to: "{{ groups['k8s_control_plane'][0] }}"

@@ -1,0 +1,7 @@
+---
+# Address the API server listens on. Empty: the address of the interface with
+# the default route on the control-plane node.
+control_plane_ip: ""
+control_plane_port: 6443
+# Also run normal workloads on the control-plane node (removes the taint).
+control_plane_schedulable: true

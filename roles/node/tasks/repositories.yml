@@ -1,0 +1,43 @@
+---
+# Package repositories for Kubernetes (pkgs.k8s.io) and CRI-O (isv:cri-o).
+# Both repository URLs contain the minor version (k8s_version and
+# k8s_crio_version), so changing those versions switches the repositories.
+# Also used by the Kubernetes upgrade (role k8s_upgrade).
+# The old devel:kubic CRI-O repository is deprecated and has no packages for
+# Debian 13 (Trixie).
+- name: Create the apt keyrings directory
+  ansible.builtin.file:
+    path: "{{ node_apt_keyrings_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Download the signing key of the Kubernetes repository
+  ansible.builtin.get_url:
+    url: "{{ node_kubernetes_repo_url }}Release.key"
+    dest: "{{ node_apt_keyrings_dir }}/kubernetes.asc"
+    mode: "0644"
+
+- name: Download the signing key of the CRI-O repository
+  ansible.builtin.get_url:
+    url: "{{ node_crio_repo_url }}Release.key"
+    dest: "{{ node_apt_keyrings_dir }}/cri-o.asc"
+    mode: "0644"
+
+# Each repository line is written as a whole file, so a version change
+# replaces the old line instead of adding a second one.
+- name: Add the Kubernetes repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/kubernetes.list
+    content: "deb [signed-by={{ node_apt_keyrings_dir }}/kubernetes.asc] {{ node_kubernetes_repo_url }} /\n"
+    mode: "0644"
+
+- name: Add the CRI-O repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/cri-o.list
+    content: "deb [signed-by={{ node_apt_keyrings_dir }}/cri-o.asc] {{ node_crio_repo_url }} /\n"
+    mode: "0644"
+
+# Always: a repository may have been added in an earlier, failed run.
+- name: Refresh the package lists
+  ansible.builtin.apt:
+    update_cache: true

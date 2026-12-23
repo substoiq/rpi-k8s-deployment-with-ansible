@@ -1,0 +1,9 @@
+---
+# Optional personal extras for the admin user, off by default:
+node_bash_aliases: false             # install files/bash_aliases
+node_led_heartbeat_on_login: false   # blink the red power LED while logged in
+
+# Package repositories. They follow k8s_version and k8s_crio_version.
+node_apt_keyrings_dir: /etc/apt/keyrings
+node_kubernetes_repo_url: "https://pkgs.k8s.io/core:/stable:/{{ k8s_version }}/deb/"
+node_crio_repo_url: "https://download.opensuse.org/repositories/isv:/cri-o:/stable:/{{ k8s_crio_version }}/deb/"

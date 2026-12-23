@@ -1,0 +1,110 @@
+---
+# Longhorn distributed storage on the SSDs of all nodes (longhorn_version).
+# environment_check.sh was removed from Longhorn. The preflight check now
+# uses the official Longhorn CLI, longhornctl, of the same version.
+- name: Download longhornctl
+  ansible.builtin.get_url:
+    url: "https://github.com/longhorn/cli/releases/download/{{ longhorn_version }}/longhornctl-linux-{{ longhorn_cli_arch }}"
+    dest: "/usr/local/bin/longhornctl-{{ longhorn_version }}"
+    mode: "0755"
+  vars:
+    longhorn_cli_arch: "{{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}"
+
+- name: Make longhornctl point to this version
+  ansible.builtin.file:
+    src: "/usr/local/bin/longhornctl-{{ longhorn_version }}"
+    dest: /usr/local/bin/longhornctl
+    state: link
+
+# longhornctl runs its check pods in the namespace longhorn-system, but does
+# not create that namespace itself. On a new cluster it does not exist yet
+# (longhorn.yaml creates it later), so it is created here first.
+- name: Create the namespace longhorn-system
+  kubernetes.core.k8s:
+    api_version: v1
+    kind: Namespace
+    name: longhorn-system
+    state: present
+
+# longhornctl starts a check pod on every node and prints the result per node
+# as YAML with the lists "error", "warn" and "info". When the check itself
+# cannot run, longhornctl exits with code 1.
+# Only errors stop the installation; warnings (for example about multipathd)
+# are shown but are often harmless.
+- name: Run the Longhorn preflight check on all nodes
+  ansible.builtin.command: /usr/local/bin/longhornctl --kubeconfig {{ k8s_kubeconfig_admin }} check preflight
+  register: longhorn_preflight
+  changed_when: false
+
+# The result is logged as one message, in which newlines can be written as
+# the two characters \n. They are turned back into real newlines here.
+- name: Read the result of the preflight check
+  ansible.builtin.set_fact:
+    longhorn_preflight_text: >-
+      {{ (longhorn_preflight.stdout ~ '\n' ~ longhorn_preflight.stderr) | regex_replace('[\\\\]n', '\n') }}
+
+# On the Raspberry Pi kernel nfs is built in, so longhornctl (which only looks
+# at loaded modules) reports "nfs is not loaded" although NFS works. The node
+# role records this per node in node_nfs_builtin. Only when every node has nfs
+# built in, that one error line is removed; any other error still stops the run.
+- name: Ignore the nfs module error when nfs is built into every kernel
+  ansible.builtin.set_fact:
+    longhorn_preflight_text: "{{ longhorn_preflight_text | regex_replace('(?m)^.*\\[KernelModules\\] nfs is not loaded.*\\n', '') }}"
+  when: groups['k8s_cluster'] | map('extract', hostvars, 'node_nfs_builtin') | select('equalto', true) | list | length == groups['k8s_cluster'] | length
+
+- name: Show the result of the preflight check
+  ansible.builtin.debug:
+    msg: "{{ longhorn_preflight_text.splitlines() }}"
+
+- name: Stop when the preflight check found errors
+  ansible.builtin.fail:
+    msg: "The Longhorn preflight check reported errors on one or more nodes (see the 'error:' lists above)."
+  # An "error:" header only counts when an item ("- ...") follows it.
+  when: longhorn_preflight_text is search('(?m)^\s*error:\s*\n\s*- ')
+
+- name: Report warnings of the preflight check
+  ansible.builtin.debug:
+    msg: "The Longhorn preflight check reported warnings (see the 'warn:' lists above). The installation continues."
+  when: longhorn_preflight_text is search('(?m)^\s*warn:\s*$')
+
+- name: Install Longhorn
+  kubernetes.core.k8s:
+    src: "https://raw.githubusercontent.com/longhorn/longhorn/{{ longhorn_version }}/deploy/longhorn.yaml"
+    state: present
+    server_side_apply:
+      field_manager: ansible
+
+- name: Install the LoadBalancer service for the Longhorn UI
+  kubernetes.core.k8s:
+    definition: "{{ lookup('ansible.builtin.file', 'longhorn-ui-svc.yaml') | from_yaml }}"
+    state: present
+    server_side_apply:
+      field_manager: ansible
+
+- name: Wait for Longhorn (this can take several minutes)
+  kubernetes.core.k8s_info:
+    kind: "{{ item.kind }}"
+    namespace: longhorn-system
+    name: "{{ item.name }}"
+    wait: true
+    wait_timeout: 900
+  loop:
+    - { kind: DaemonSet, name: longhorn-manager }
+    - { kind: Deployment, name: longhorn-driver-deployer }
+    - { kind: Deployment, name: longhorn-ui }
+  loop_control:
+    label: "{{ item.kind }}/{{ item.name }}"
+
+- name: Get the address of the Longhorn UI
+  kubernetes.core.k8s_info:
+    kind: Service
+    namespace: longhorn-system
+    name: longhorn-loadbalancer
+  register: longhorn_ui_service
+  until: longhorn_ui_service.resources[0].status.loadBalancer.ingress | default([]) | length > 0
+  retries: 12
+  delay: 5
+
+- name: Show the address of the Longhorn UI
+  ansible.builtin.debug:
+    msg: "Longhorn UI: http://{{ longhorn_ui_service.resources[0].status.loadBalancer.ingress[0].ip }}"

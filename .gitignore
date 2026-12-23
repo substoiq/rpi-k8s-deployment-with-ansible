@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# Local inventories: contain your user name, host names and IP addresses
+inventory/*
+!inventory/example.yml
+
+# Files for you only, e.g. the Argo CD admin password
+local/
+SOP-k8s-cluster-installatie.md
+overdracht-k8s-blue-platform.md
+
+# Ansible runtime files
+*.retry
+
+# Local tool files
+CLAUDE.*
+.claude/

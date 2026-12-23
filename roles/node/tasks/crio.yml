@@ -1,0 +1,21 @@
+---
+# The CRI-O container runtime, from the repository of k8s_crio_version.
+# cri-o-runc no longer exists: the cri-o package ships its own OCI runtime.
+- name: Install CRI-O
+  ansible.builtin.apt:
+    name: cri-o
+    state: present
+
+# On hold, like the Kubernetes packages: the CRI-O minor version must match
+# the Kubernetes version, so it is only upgraded by upgrade-kubernetes.yml.
+- name: Hold the CRI-O package
+  ansible.builtin.dpkg_selections:
+    name: cri-o
+    selection: hold
+
+- name: Enable and start CRI-O
+  ansible.builtin.systemd_service:
+    name: crio
+    enabled: true
+    state: started
+    daemon_reload: true

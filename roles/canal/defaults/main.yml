@@ -1,0 +1,3 @@
+---
+# Calico release that contains the Canal manifest.
+canal_version: "v3.32.4"

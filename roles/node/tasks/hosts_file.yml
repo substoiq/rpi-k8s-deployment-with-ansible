@@ -1,0 +1,18 @@
+---
+# Add every cluster node to /etc/hosts, so the nodes can resolve each other by
+# host name. The list is built from the inventory and the IP address of each
+# node, so there is no separate hosts file to maintain.
+# The control-plane node also gets the name of the Kubernetes API
+# (k8s_control_plane_endpoint), so the cluster does not depend on your DNS.
+# The "127.0.0.1 localhost" line is kept: without it, programs that connect
+# to "localhost" break.
+- name: Add all cluster nodes to /etc/hosts
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} k8s cluster nodes (managed by Ansible)"
+    block: |
+      {% for node in groups['k8s_cluster'] %}
+      {% set api_name = ' ' ~ k8s_control_plane_endpoint if node in groups['k8s_control_plane'] and k8s_control_plane_endpoint | length > 0 else '' %}
+      {{ hostvars[node]['ansible_facts']['default_ipv4']['address'] }} {{ node }}{{ api_name }}
+      {% endfor %}
+    backup: true

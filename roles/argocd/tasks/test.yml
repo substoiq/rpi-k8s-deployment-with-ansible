@@ -1,0 +1,70 @@
+---
+# Tests after the installation. The http(s) tests run on your computer, so
+# they also check that the address is reachable from your network.
+
+- name: "Test: the web UI service has address {{ argocd_ip }}"
+  kubernetes.core.k8s_info:
+    kind: Service
+    namespace: "{{ argocd_namespace }}"
+    name: argocd-server-lb
+  register: argocd_lb
+  until: >-
+    (argocd_lb.resources[0].status.loadBalancer.ingress | default([{}]))[0].ip | default('') == argocd_ip
+  retries: 12
+  delay: 5
+
+- name: "Test: Argo CD answers on /healthz of {{ argocd_ip }}"
+  ansible.builtin.uri:
+    url: "https://{{ argocd_ip }}/healthz"
+    validate_certs: false   # Argo CD uses its own self-signed certificate for now
+  delegate_to: localhost
+  become: false
+  register: argocd_health
+  until: argocd_health.status == 200
+  retries: 12
+  delay: 5
+
+- name: Read the stored admin password
+  ansible.builtin.set_fact:
+    argocd_admin_password: "{{ lookup('ansible.builtin.file', argocd_admin_password_file, errors='ignore') | default('', true) }}"
+  no_log: true
+
+- name: "Test: log in as admin"
+  ansible.builtin.uri:
+    url: "https://{{ argocd_ip }}/api/v1/session"
+    method: POST
+    body_format: json
+    body:
+      username: admin
+      password: "{{ argocd_admin_password }}"
+    validate_certs: false
+    status_code: [200, 401]   # 401 gets a clear message in the next task
+  delegate_to: localhost
+  become: false
+  when: argocd_admin_password | length > 0
+  register: argocd_login
+  no_log: true
+
+# The password was changed, but the secret with the initial password is still
+# in the cluster: this playbook then stores the old password again.
+- name: Check that the stored admin password is still valid
+  ansible.builtin.assert:
+    that: argocd_login.status == 200
+    fail_msg: >-
+      Argo CD refuses the password in {{ argocd_admin_password_file }} (401), probably
+      because you changed it. Check that you can log in with your own password, then delete
+      the initial password in the cluster
+      (kubectl -n {{ argocd_namespace }} delete secret argocd-initial-admin-secret)
+      and that file, and run this playbook again.
+    quiet: true
+  when: argocd_admin_password | length > 0
+
+- name: Show how to reach Argo CD
+  ansible.builtin.debug:
+    msg:
+      - "Argo CD {{ argocd_version }}: https://{{ argocd_ip }} (self-signed certificate)"
+      - "User: admin"
+      - >-
+        {{ ('Password: in ' ~ argocd_admin_password_file)
+           if argocd_admin_password | length > 0
+           else 'Password: the initial password is gone and not stored locally; use the password you set.' }}
